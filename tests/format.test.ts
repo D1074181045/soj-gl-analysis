@@ -1,0 +1,44 @@
+import { describe, expect, it } from "vitest";
+import { fmtAvg, fmtCompact, fmtDate, fmtInt, fmtKda, fmtPct, kdaOf } from "@/lib/format";
+
+describe("format helpers", () => {
+  it("formats integers with zh-TW thousands separators", () => {
+    expect(fmtInt(0)).toBe("0");
+    expect(fmtInt(1234567)).toBe("1,234,567");
+  });
+
+  it("compacts numbers >= 10,000 while keeping smaller values intact", () => {
+    expect(fmtCompact(9999)).toBe("9,999");
+    expect(fmtCompact(-9999)).toBe("-9,999");
+    expect(fmtCompact(10000)).toBe("1萬");
+    expect(fmtCompact(25134000)).toBe("2513.4萬");
+    expect(fmtCompact(1720000000)).toBe("17.2億");
+  });
+
+  it("computes KDA using max(deaths, 1) to avoid division by zero", () => {
+    expect(kdaOf(10, 0, 20)).toBe(30);
+    expect(kdaOf(10, 1, 20)).toBe(30);
+    expect(kdaOf(10, 4, 20)).toBe(7.5);
+    expect(fmtKda(10, 0, 20)).toBe("30.0");
+    expect(fmtKda(0, 0, 0)).toBe("0.0");
+  });
+
+  it("formats averages cleanly without trailing .0 and compacts large values", () => {
+    expect(fmtAvg(12)).toBe("12");
+    expect(fmtAvg(12.34)).toBe("12.3");
+    expect(fmtAvg(15000)).toBe("1.5萬");
+  });
+
+  it("formats ratios as 1-decimal percentages", () => {
+    expect(fmtPct(0)).toBe("0.0%");
+    expect(fmtPct(0.1234)).toBe("12.3%");
+    expect(fmtPct(1)).toBe("100.0%");
+  });
+
+  it("parses both SQLite UTC timestamps and ISO strings in fmtDate", () => {
+    const fromSqlite = fmtDate("2026-12-06 10:30:00");
+    const fromIso = fmtDate("2026-12-06T10:30:00Z");
+    expect(fromSqlite).toBe(fromIso);
+    expect(fromSqlite.length).toBeGreaterThan(0);
+  });
+});
