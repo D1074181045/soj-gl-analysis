@@ -148,7 +148,7 @@ jobs:
           set -euo pipefail
           case "$DEPLOY_PATH" in
             "~") DEPLOY_PATH="$HOME" ;;
-            "~/"*) DEPLOY_PATH="$HOME/${DEPLOY_PATH#~/}" ;;
+            "~/"*) DEPLOY_PATH="$HOME/${DEPLOY_PATH#"~/"}" ;;
           esac
           cd "$DEPLOY_PATH"
 
