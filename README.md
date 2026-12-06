@@ -70,6 +70,27 @@ docker compose up -d --build
 - 要改用 MySQL／PostgreSQL：在 `.env` 設定 `DB_DIALECT` 與 `DATABASE_URL`，並解開 `docker-compose.yml` 內對應的 `db` 服務範例註解
 - 映像為多階段建置（standalone 輸出），以非 root 使用者執行，內建 healthcheck
 
+### 自動部署到 Oracle Cloud（OCI ARM64）
+
+`.github/workflows/ci.yml` 在 `push` 到 `main` 且 CI（lint、單元測試、build）通過後，會自動於原生 ARM64 runner 建置 `linux/arm64` 映像推送至 GitHub Container Registry（GHCR），並透過 SSH 連線至 OCI 主機執行 `docker compose pull` 與更新容器（亦可在 Actions 頁面手動觸發）。
+
+1. **在 OCI 主機完成一次性初始化**（假設部署目錄為 `~/soj-gl-analysis`）：
+   - 確認部署目錄的 `docker-compose.yml` 已更新到最新版（`image: ${APP_IMAGE:-ghcr.io/d1074181045/soj-gl-analysis:latest}`，若為 git clone 直接執行一次 `git pull` 即可）。
+   - 若使用 MySQL／PostgreSQL，可繼續保留你的 `docker-compose.override.yml`（已加入 `.gitignore`，不會被 CD 覆寫；CD 僅更新 `app` 容器，不會動到資料庫容器，也不需要額外建立 `.env`；只須確認 `docker-compose.override.yml` 沒有把 `app.image` 寫死成舊名稱）。
+   - 確認該 SSH 帳號已加入 `docker` 群組（`sudo usermod -aG docker $USER`），且 OCI 安全清單／防火牆已放行對外埠（或透過 Nginx / Caddy 反向代理至 `127.0.0.1:3001`）。
+
+2. **在 GitHub Repository → Settings → Secrets and variables → Actions 新增 Secrets**：
+
+   | Secret | 必填 | 說明 |
+   |---|---|---|
+   | `OCI_HOST` | 是 | OCI 主機公網 IP 或網域 |
+   | `OCI_USER` | 是 | SSH 登入帳號（Ubuntu 通常為 `ubuntu`、Oracle Linux 為 `opc`） |
+   | `OCI_SSH_KEY` | 是 | 對應主機 `~/.ssh/authorized_keys` 的私鑰完整內容（含 `BEGIN`/`END` 行） |
+   | `OCI_SSH_PORT` | 否 | SSH 連接埠，預設 `22` |
+   | `OCI_DEPLOY_PATH` | 否 | 主機上 `docker-compose.yml` 所在目錄，預設 `~/soj-gl-analysis` |
+
+   尚未設定 Secrets 時，`push` 到 `main` 仍會完成 CI 並推送 ARM64 映像至 GHCR，但會安全跳過 SSH 部署步驟。
+
 ## 結算 CSV 格式
 
 遊戲匯出的結算檔為兩個幫會區塊，各自以「幫會名＋人數」列開頭，接著是欄位標題與每位玩家一列：

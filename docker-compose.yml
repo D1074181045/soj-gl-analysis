@@ -1,7 +1,7 @@
 services:
   app:
     build: .
-    image: soj-gl-analysis
+    image: ${APP_IMAGE:-ghcr.io/d1074181045/soj-gl-analysis:latest}
     container_name: soj-gl-analysis
     ports:
       - "3001:3000"

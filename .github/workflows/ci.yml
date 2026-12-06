@@ -1,12 +1,17 @@
-name: CI
+name: CI / CD
 
 on:
   push:
     branches: [main]
   pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
 
 jobs:
   verify:
+    name: Lint, Test & Build
     runs-on: ubuntu-latest
     env:
       PLAYWRIGHT_SKIP_BROWSER_DOWNLOAD: "1"
@@ -32,3 +37,161 @@ jobs:
 
       - name: Build & typecheck
         run: npm run build
+
+  build-and-push:
+    name: Build ARM64 Image & Push to GHCR
+    needs: verify
+    if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
+    # 公開 Repo 使用 GitHub 原生 ARM64 runner，速度遠快於 QEMU 模擬；
+    # 若之後改為私人 Repo，可改回 ubuntu-latest 並加上 docker/setup-qemu-action@v3
+    runs-on: ubuntu-24.04-arm
+    permissions:
+      contents: read
+      packages: write
+    outputs:
+      image: ${{ steps.meta.outputs.tags }}
+      repo_lower: ${{ steps.repo.outputs.value }}
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Lowercase repository name
+        id: repo
+        run: echo "value=${GITHUB_REPOSITORY,,}" >> "$GITHUB_OUTPUT"
+
+      - name: Setup Docker Buildx
+        uses: docker/setup-buildx-action@v3
+
+      - name: Log in to GitHub Container Registry
+        uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Extract Docker metadata
+        id: meta
+        uses: docker/metadata-action@v5
+        with:
+          images: ghcr.io/${{ steps.repo.outputs.value }}
+          tags: |
+            type=raw,value=latest
+            type=sha,prefix=sha-
+
+      - name: Build and push linux/arm64 image
+        uses: docker/build-push-action@v6
+        with:
+          context: .
+          platforms: linux/arm64
+          push: true
+          tags: ${{ steps.meta.outputs.tags }}
+          labels: ${{ steps.meta.outputs.labels }}
+          cache-from: type=gha
+          cache-to: type=gha,mode=max
+
+  deploy:
+    name: Deploy to Oracle Cloud (OCI)
+    needs: build-and-push
+    if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    permissions:
+      packages: read
+    concurrency:
+      group: deploy-oracle
+      cancel-in-progress: false
+    steps:
+      - name: Check deployment secrets
+        id: check
+        env:
+          OCI_HOST: ${{ secrets.OCI_HOST }}
+          OCI_USER: ${{ secrets.OCI_USER }}
+          OCI_SSH_KEY: ${{ secrets.OCI_SSH_KEY }}
+        run: |
+          if [ -z "$OCI_HOST" ] || [ -z "$OCI_USER" ] || [ -z "$OCI_SSH_KEY" ]; then
+            if [ "${{ github.event_name }}" = "workflow_dispatch" ]; then
+              echo "::error::缺少部署 Secret（OCI_HOST / OCI_USER / OCI_SSH_KEY），請先於 GitHub Repository Secrets 設定。"
+              exit 1
+            fi
+            echo "::notice::尚未設定 OCI_HOST / OCI_USER / OCI_SSH_KEY，已跳過 SSH 部署（ARM64 映像已推送至 GHCR）。"
+            echo "ready=false" >> "$GITHUB_OUTPUT"
+          else
+            echo "ready=true" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Deploy via SSH + Docker Compose
+        if: steps.check.outputs.ready == 'true'
+        env:
+          OCI_HOST: ${{ secrets.OCI_HOST }}
+          OCI_USER: ${{ secrets.OCI_USER }}
+          OCI_SSH_KEY: ${{ secrets.OCI_SSH_KEY }}
+          OCI_SSH_PORT: ${{ secrets.OCI_SSH_PORT }}
+          OCI_DEPLOY_PATH: ${{ secrets.OCI_DEPLOY_PATH }}
+          GHCR_USER: ${{ github.actor }}
+          GHCR_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          APP_IMAGE: ghcr.io/${{ needs.build-and-push.outputs.repo_lower }}:latest
+        run: |
+          set -euo pipefail
+          PORT="${OCI_SSH_PORT:-22}"
+          DEPLOY_PATH="${OCI_DEPLOY_PATH:-~/soj-gl-analysis}"
+
+          install -m 700 -d ~/.ssh
+          printf '%s\n' "$OCI_SSH_KEY" > ~/.ssh/oci_deploy_key
+          chmod 600 ~/.ssh/oci_deploy_key
+          ssh-keyscan -p "$PORT" -H "$OCI_HOST" >> ~/.ssh/known_hosts 2>/dev/null
+
+          {
+            printf 'DEPLOY_PATH=%q\n' "$DEPLOY_PATH"
+            printf 'APP_IMAGE=%q\n' "$APP_IMAGE"
+            printf 'GHCR_USER=%q\n' "$GHCR_USER"
+            printf 'GHCR_TOKEN=%q\n' "$GHCR_TOKEN"
+            cat <<'REMOTE'
+          set -euo pipefail
+          case "$DEPLOY_PATH" in
+            "~") DEPLOY_PATH="$HOME" ;;
+            "~/"*) DEPLOY_PATH="$HOME/${DEPLOY_PATH#~/}" ;;
+          esac
+          cd "$DEPLOY_PATH"
+
+          trap 'docker logout ghcr.io >/dev/null 2>&1 || true' EXIT
+          printf '%s' "$GHCR_TOKEN" | docker login ghcr.io -u "$GHCR_USER" --password-stdin
+
+          export APP_IMAGE
+          # docker compose 會自動合併同目錄的 docker-compose.override.yml（例如 MySQL 設定）
+          if ! docker compose config --images app | grep -Fxq "$APP_IMAGE"; then
+            echo "警告：app 未解析到預期映像「${APP_IMAGE}」。"
+            echo "請確認 OCI 主機上的 docker-compose.yml 已更新為 image: \${APP_IMAGE:-...}（且 override 未寫死舊 image 名稱）。"
+            exit 1
+          fi
+
+          docker compose pull app
+          # 只更新 app 服務、不加 --remove-orphans，避免動到 override 內的 MySQL 或其他容器
+          docker compose up -d --no-build app
+
+          CID="$(docker compose ps -q app)"
+          if [ -z "$CID" ]; then
+            echo "找不到 app 容器"
+            exit 1
+          fi
+
+          echo "等待容器健康檢查通過..."
+          for i in $(seq 1 45); do
+            STATUS="$(docker inspect --format '{{if .State.Health}}{{.State.Health.Status}}{{else}}{{.State.Status}}{{end}}' "$CID")"
+            echo "  [${i}/45] status=${STATUS}"
+            if [ "$STATUS" = "healthy" ]; then
+              docker image prune -f >/dev/null 2>&1 || true
+              echo "部署成功！"
+              exit 0
+            fi
+            if [ "$STATUS" = "unhealthy" ] || [ "$STATUS" = "exited" ]; then
+              docker compose logs --tail=50 app
+              exit 1
+            fi
+            sleep 2
+          done
+
+          echo "健康檢查逾時，近期日誌："
+          docker compose logs --tail=50 app
+          exit 1
+          REMOTE
+          } | ssh -i ~/.ssh/oci_deploy_key -p "$PORT" -o StrictHostKeyChecking=accept-new \
+            "${OCI_USER}@${OCI_HOST}" "bash -s"
