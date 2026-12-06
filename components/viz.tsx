@@ -41,7 +41,7 @@ export function CompareRow({
   fmt: (n: number) => string;
   colors?: [string, string];
 }) {
-  const max = Math.max(a, b, 1);
+  const max = Math.max(a, b) || 1;
   return (
     <div className="flex items-center gap-3">
       <span className="w-28 shrink-0 text-sm text-ink2">{label}</span>

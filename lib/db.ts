@@ -42,6 +42,7 @@ export interface PlayersTable {
   name: string;
   cls: string;
   kills: number;
+  spring_consumed: number | null; // 新版「擊敗/清泉」的耗用清泉數；舊版為 null
   assists: number;
   resources: number;
   player_damage: number;
@@ -219,6 +220,7 @@ async function ensureMatchPublicId(): Promise<void> {
 }
 
 // 舊資料沒有調整時間，保留為 0，讀取歷史時再以場次時間排序。
+// 舊資料庫的 players 沒有 spring_consumed 時補上（nullable，舊場次保持 NULL）。
 async function ensureTeamDefaultsColumns(): Promise<void> {
   const tables = await db.introspection.getTables();
   if (!tables.find((t) => t.name === "matches")?.columns.some((c) => c.name === "team_defaults_loaded")) {
@@ -229,6 +231,11 @@ async function ensureTeamDefaultsColumns(): Promise<void> {
   if (!tables.find((t) => t.name === "match_team_assignments")?.columns.some((c) => c.name === "updated_at")) {
     await db.schema.alterTable("match_team_assignments")
       .addColumn("updated_at", "bigint", (c) => c.notNull().defaultTo(0))
+      .execute();
+  }
+  if (!tables.find((t) => t.name === "players")?.columns.some((c) => c.name === "spring_consumed")) {
+    await db.schema.alterTable("players")
+      .addColumn("spring_consumed", "integer")
       .execute();
   }
 }
@@ -282,6 +289,7 @@ async function ensureSchema(): Promise<void> {
     .addColumn("name", nameText(), (c) => c.notNull())
     .addColumn("cls", sql`text`, (c) => c.notNull())
     .addColumn("kills", "integer", (c) => c.notNull())
+    .addColumn("spring_consumed", "integer")
     .addColumn("assists", "integer", (c) => c.notNull())
     .addColumn("resources", "integer", (c) => c.notNull())
     .addColumn("player_damage", "bigint", (c) => c.notNull())

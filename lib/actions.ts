@@ -131,6 +131,7 @@ export async function uploadMatchAction(
         name: p.name,
         cls: p.cls,
         kills: p.kills,
+        spring_consumed: p.springConsumed,
         assists: p.assists,
         resources: p.resources,
         player_damage: p.playerDamage,

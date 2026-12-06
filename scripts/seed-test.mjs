@@ -55,6 +55,7 @@ function parseLine(line) {
 function parseCsv(text) {
   const sections = [];
   let current = null;
+  let sectionHasSpring = false;
   for (const raw of text.split(/\r?\n/)) {
     const line = raw.trim();
     if (!line) continue;
@@ -62,8 +63,13 @@ function parseCsv(text) {
     if (f.length === 2 && /^\d+$/.test(f[1].trim())) {
       current = { guildName: f[0], memberCount: Number(f[1]), players: [] };
       sections.push(current);
-    } else if (f.length === 12 && f[0] !== "玩家名字") {
-      current.players.push(f);
+      sectionHasSpring = false;
+    } else if (f.length === 12) {
+      if (f[0].trim() === "玩家名字") {
+        sectionHasSpring = f[2].includes("/") || f[2].includes("清泉");
+        continue;
+      }
+      current.players.push({ fields: f, hasSpring: sectionHasSpring });
     }
   }
   if (sections.length !== 2) throw new Error("expected 2 sections");
@@ -103,14 +109,14 @@ for (const [i, name] of ["保鑣", "扛拆", "空拆"].entries()) {
 // 匯入 CSV
 const csvDir = path.resolve(process.cwd(), "..");
 const files = fs.readdirSync(csvDir).filter((f) => f.endsWith(".csv"));
-const cols = [
-  "kills", "assists", "resources", "player_damage", "building_damage",
+const restCols = [
+  "assists", "resources", "player_damage", "building_damage",
   "healing", "damage_taken", "deaths", "purify", "burn",
 ];
 
 let firstMatchId = null;
 for (const file of files) {
-  const text = fs.readFileSync(path.join(csvDir, file), "utf8").replace(/^﻿/, "");
+  const text = fs.readFileSync(path.join(csvDir, file), "utf8").replace(/^\uFEFF/, "");
   const [ally, enemy] = parseCsv(text);
   const publicId = crypto.randomBytes(16).toString("base64url");
   const matchId = await insertId(
@@ -126,9 +132,19 @@ for (const file of files) {
   );
   firstMatchId ??= publicId;
   const rows = [ally, enemy].flatMap((section, side) =>
-    section.players.map((f) => {
-      const row = { match_id: matchId, side, name: f[0], cls: f[1] };
-      f.slice(2).forEach((x, i) => (row[cols[i]] = Number(String(x).replace(/,/g, ""))));
+    section.players.map(({ fields: f, hasSpring }) => {
+      const rawKill = String(f[2]).trim();
+      let kills = 0;
+      let spring_consumed = hasSpring ? 0 : null;
+      if (rawKill.includes("/")) {
+        const [k, s] = rawKill.split("/");
+        kills = Number(k.replace(/,/g, "").trim());
+        spring_consumed = Number(s.replace(/,/g, "").trim());
+      } else {
+        kills = Number(rawKill.replace(/,/g, ""));
+      }
+      const row = { match_id: matchId, side, name: f[0], cls: f[1], kills, spring_consumed };
+      f.slice(3).forEach((x, i) => (row[restCols[i]] = Number(String(x).replace(/,/g, ""))));
       return row;
     })
   );

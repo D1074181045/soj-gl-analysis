@@ -3,6 +3,7 @@ export interface PlayerStats {
   name: string;
   cls: string;
   kills: number;
+  springConsumed: number | null; // 新版「擊敗/清泉」的耗用清泉數；舊版為 null
   assists: number;
   resources: number;
   playerDamage: number;
@@ -10,7 +11,7 @@ export interface PlayerStats {
   healing: number;
   damageTaken: number;
   deaths: number;
-  purify: number; // 化羽/清泉
+  purify: number; // 化羽/清泉（新版 CSV 標題為「復活/清泉」，顯示維持「化羽/清泉」）
   burn: number; // 焚骨
 }
 
@@ -43,6 +44,7 @@ export interface MatchDetail extends MatchSummary {
 
 export const METRIC_LABELS: Record<string, string> = {
   kills: "擊敗",
+  springConsumed: "耗用清泉",
   deaths: "重傷",
   assists: "助攻",
   playerDamage: "對玩家傷害",
@@ -53,6 +55,11 @@ export const METRIC_LABELS: Record<string, string> = {
   purify: "化羽/清泉",
   burn: "焚骨",
 };
+
+// 判斷玩家資料是否包含新版「擊敗/清泉」的耗用清泉數據
+export function hasSpringData(players: PlayerStats[]): boolean {
+  return players.some((p) => p.springConsumed !== null);
+}
 
 // 職業專屬指標：化羽/清泉僅素問與潮光有意義，焚骨僅九靈
 export function metricAppliesToClass(key: string, cls: string): boolean {

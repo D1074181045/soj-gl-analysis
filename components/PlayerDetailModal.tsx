@@ -2,13 +2,14 @@
 
 import { useEffect, useMemo, useState } from "react";
 import type { PlayerStats, TeamMap } from "@/lib/types";
-import { metricAppliesToClass, teamLabel } from "@/lib/types";
+import { hasSpringData, metricAppliesToClass, teamLabel } from "@/lib/types";
 import { fmtAvg, fmtCompact, fmtInt, fmtKda } from "@/lib/format";
 import { ALLY_COLOR, ENEMY_COLOR, CompareRow, ContributionMeter, SeriesLegend, StatTile } from "./viz";
 
 // 全隊/本團貢獻佔比：不含化羽/焚骨（職業專屬指標，跨職業佔比無意義）
 const CONTRIB_METRICS: { key: keyof PlayerStats; label: string }[] = [
   { key: "kills", label: "擊敗" },
+  { key: "springConsumed", label: "耗用清泉" },
   { key: "assists", label: "助攻" },
   { key: "playerDamage", label: "對玩家傷害" },
   { key: "buildingDamage", label: "對建築傷害" },
@@ -20,6 +21,7 @@ const CONTRIB_METRICS: { key: keyof PlayerStats; label: string }[] = [
 // 與同職業平均比較：化羽/焚骨依職業顯示（素問/潮光=化羽清泉、九靈=焚骨）
 const VS_CLASS_METRICS: { key: keyof PlayerStats; label: string }[] = [
   { key: "kills", label: "擊敗" },
+  { key: "springConsumed", label: "耗用清泉" },
   { key: "deaths", label: "重傷" },
   { key: "assists", label: "助攻" },
   { key: "playerDamage", label: "對玩家傷害" },
@@ -36,6 +38,7 @@ const VS_ENEMY_METRICS: {
   fmt: (n: number) => string;
 }[] = [
   { key: "kills", label: "擊敗", fmt: fmtAvg },
+  { key: "springConsumed", label: "耗用清泉", fmt: fmtAvg },
   { key: "deaths", label: "重傷", fmt: fmtAvg },
   { key: "assists", label: "助攻", fmt: fmtAvg },
   { key: "playerDamage", label: "對玩家傷害", fmt: fmtCompact },
@@ -77,8 +80,17 @@ export default function PlayerDetailModal({
     return () => window.removeEventListener("keydown", onKey);
   }, [onClose]);
 
+  const hasSpring =
+    player.springConsumed !== null || hasSpringData(team) || hasSpringData(opponents);
+  const springConsumed = player.springConsumed ?? 0;
+
+  const contribMetrics = useMemo(
+    () => CONTRIB_METRICS.filter((m) => hasSpring || m.key !== "springConsumed"),
+    [hasSpring]
+  );
+
   const contributions = useMemo(() => {
-    return CONTRIB_METRICS.map(({ key, label }) => {
+    return contribMetrics.map(({ key, label }) => {
       const value = numOf(player, key);
       const total = team.reduce((s, p) => s + numOf(p, key), 0);
       const rank =
@@ -92,7 +104,7 @@ export default function PlayerDetailModal({
         teamTotal: total,
       };
     }).filter((c) => c.teamTotal > 0);
-  }, [player, team]);
+  }, [contribMetrics, player, team]);
 
   const classmates = useMemo(
     () => team.filter((p) => p.cls === player.cls),
@@ -100,8 +112,10 @@ export default function PlayerDetailModal({
   );
 
   const vsClass = useMemo(() => {
-    return VS_CLASS_METRICS.filter(({ key }) =>
-      metricAppliesToClass(key as string, player.cls)
+    return VS_CLASS_METRICS.filter(
+      ({ key }) =>
+        (hasSpring || key !== "springConsumed") &&
+        metricAppliesToClass(key as string, player.cls)
     ).map(({ key, label }) => {
       const value = numOf(player, key);
       const avg =
@@ -109,7 +123,7 @@ export default function PlayerDetailModal({
         Math.max(classmates.length, 1);
       return { key, label, value, avg };
     });
-  }, [player, classmates]);
+  }, [hasSpring, player, classmates]);
 
   const enemyClassmates = useMemo(
     () => opponents.filter((p) => p.cls === player.cls),
@@ -117,8 +131,10 @@ export default function PlayerDetailModal({
   );
 
   const vsEnemy = useMemo(() => {
-    return VS_ENEMY_METRICS.filter(({ key }) =>
-      metricAppliesToClass(key as string, player.cls)
+    return VS_ENEMY_METRICS.filter(
+      ({ key }) =>
+        (hasSpring || key !== "springConsumed") &&
+        metricAppliesToClass(key as string, player.cls)
     ).map(({ key, label, fmt }) => {
       const value = numOf(player, key);
       const avg =
@@ -126,7 +142,7 @@ export default function PlayerDetailModal({
         Math.max(enemyClassmates.length, 1);
       return { key, label, fmt, value, avg };
     });
-  }, [player, enemyClassmates]);
+  }, [hasSpring, player, enemyClassmates]);
 
   // 本人長條用自己陣營的顏色，對方平均用另一方顏色
   const ownColor = sideLabel === "我方" ? ALLY_COLOR : ENEMY_COLOR;
@@ -156,7 +172,7 @@ export default function PlayerDetailModal({
   const teamContributions = useMemo(() => {
     if (!assignment) return [];
     const metrics: { key: keyof PlayerStats; label: string }[] = [
-      ...CONTRIB_METRICS,
+      ...contribMetrics,
       { key: "purify", label: "化羽/清泉" },
       { key: "burn", label: "焚骨" },
     ];
@@ -182,20 +198,23 @@ export default function PlayerDetailModal({
         };
       })
       .filter((c) => c.teamTotal > 0);
-  }, [assignment, player, mates]);
+  }, [assignment, contribMetrics, player, mates]);
 
-  // 與各團對比：素問/潮光多化羽/清泉、九靈多焚骨
+  // 與各團對比：素問/潮光多化羽/清泉、九靈多焚骨；新版場次多耗用清泉
   const TEAM_COMPARE_METRICS: { key: keyof PlayerStats; label: string; fmt: (n: number) => string }[] = ([
     { key: "playerDamage", label: "對玩家傷害", fmt: fmtCompact },
     { key: "buildingDamage", label: "對建築傷害", fmt: fmtCompact },
     { key: "healing", label: "治療值", fmt: fmtCompact },
     { key: "damageTaken", label: "承受傷害", fmt: fmtCompact },
     { key: "kills", label: "擊敗", fmt: fmtInt },
+    { key: "springConsumed", label: "耗用清泉", fmt: fmtInt },
     { key: "assists", label: "助攻", fmt: fmtInt },
     { key: "purify", label: "化羽/清泉", fmt: fmtInt },
     { key: "burn", label: "焚骨", fmt: fmtInt },
   ] as { key: keyof PlayerStats; label: string; fmt: (n: number) => string }[]).filter(
-    (m) => metricAppliesToClass(m.key as string, player.cls)
+    (m) =>
+      (hasSpring || m.key !== "springConsumed") &&
+      metricAppliesToClass(m.key as string, player.cls)
   );
   const teamMetricDef =
     TEAM_COMPARE_METRICS.find((m) => m.key === teamMetric) ?? TEAM_COMPARE_METRICS[0];
@@ -246,8 +265,11 @@ export default function PlayerDetailModal({
           </button>
         </div>
 
-        <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">
+        <div
+          className={`grid grid-cols-2 gap-3 ${hasSpring ? "sm:grid-cols-5" : "sm:grid-cols-4"}`}
+        >
           <StatTile label="擊敗" value={fmtInt(player.kills)} />
+          {hasSpring && <StatTile label="耗用清泉" value={fmtInt(springConsumed)} />}
           <StatTile label="重傷（死亡）" value={fmtInt(player.deaths)} />
           <StatTile label="助攻" value={fmtInt(player.assists)} />
           <StatTile

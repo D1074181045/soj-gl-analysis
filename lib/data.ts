@@ -15,6 +15,7 @@ interface PlayerRow {
   name: string;
   cls: string;
   kills: number;
+  spring_consumed: number | null;
   assists: number;
   resources: number;
   player_damage: number | string;
@@ -47,6 +48,10 @@ function toPlayer(r: PlayerRow): PlayerStats {
     name: r.name,
     cls: r.cls,
     kills: r.kills,
+    springConsumed:
+      r.spring_consumed === null || r.spring_consumed === undefined
+        ? null
+        : Number(r.spring_consumed),
     assists: r.assists,
     resources: r.resources,
     playerDamage: n(r.player_damage),
