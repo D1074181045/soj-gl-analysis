@@ -33,12 +33,18 @@ export function CompareRow({
   a,
   b,
   fmt,
+  labels,
+  titles,
+  valueWidth = "w-20",
   colors = [ALLY_COLOR, ENEMY_COLOR],
 }: {
   label: string;
   a: number;
   b: number;
   fmt: (n: number) => string;
+  labels?: [string, string];
+  titles?: [string, string];
+  valueWidth?: string;
   colors?: [string, string];
 }) {
   const max = Math.max(a, b) || 1;
@@ -47,8 +53,8 @@ export function CompareRow({
       <span className="w-28 shrink-0 text-sm text-ink2">{label}</span>
       <div className="flex flex-1 flex-col gap-0.5">
         {[
-          { v: a, color: colors[0] },
-          { v: b, color: colors[1] },
+          { v: a, color: colors[0], text: labels?.[0], title: titles?.[0] },
+          { v: b, color: colors[1], text: labels?.[1], title: titles?.[1] },
         ].map((row, i) => (
           <div key={i} className="flex items-center gap-2">
             <div className="h-3.5 flex-1">
@@ -61,10 +67,10 @@ export function CompareRow({
               />
             </div>
             <span
-              className="w-20 shrink-0 text-right text-xs text-ink tabular-nums"
-              title={row.v.toLocaleString("zh-TW")}
+              className={`${valueWidth} shrink-0 text-right text-xs text-ink tabular-nums whitespace-nowrap`}
+              title={row.title ?? row.v.toLocaleString("zh-TW")}
             >
-              {fmt(row.v)}
+              {row.text ?? fmt(row.v)}
             </span>
           </div>
         ))}

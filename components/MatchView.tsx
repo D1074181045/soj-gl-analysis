@@ -12,13 +12,13 @@ import {
   YAxis,
 } from "recharts";
 import type { MatchDetail, PlayerStats, TeamMap } from "@/lib/types";
-import { UNASSIGNED_LABEL, hasSpringData, teamLabel } from "@/lib/types";
+import { UNASSIGNED_LABEL, hasSpringData, teamLabel, totalKillsOf } from "@/lib/types";
 import {
   clearMatchTeamAssignmentAction,
   loadMatchTeamDefaultsAction,
   setMatchTeamAssignmentAction,
 } from "@/lib/actions";
-import { fmtAvg, fmtCompact, fmtDate, fmtInt, fmtKda, kdaOf } from "@/lib/format";
+import { fmtAvg, fmtCompact, fmtDate, fmtInt, fmtKda, fmtKills } from "@/lib/format";
 import {
   ALLY_COLOR,
   ENEMY_COLOR,
@@ -30,12 +30,11 @@ import {
 import PlayerDetailModal from "./PlayerDetailModal";
 import ClassDetailModal from "./ClassDetailModal";
 import Dropdown from "./Dropdown";
-import { SortTh, useSortable, useSortedPlayers } from "./sortable";
+import { SortTh, playerSortValue, useSortable, useSortedPlayers } from "./sortable";
 
 type Tab = "overview" | "class" | "players" | "teams";
 type MetricKey =
   | "kills"
-  | "springConsumed"
   | "deaths"
   | "assists"
   | "playerDamage"
@@ -46,7 +45,6 @@ type MetricKey =
 
 const OVERVIEW_METRICS: { key: MetricKey; label: string; fmt: (n: number) => string }[] = [
   { key: "kills", label: "擊敗", fmt: fmtInt },
-  { key: "springConsumed", label: "耗用清泉", fmt: fmtInt },
   { key: "deaths", label: "重傷", fmt: fmtInt },
   { key: "assists", label: "助攻", fmt: fmtInt },
   { key: "playerDamage", label: "對玩家傷害", fmt: fmtCompact },
@@ -58,7 +56,6 @@ const OVERVIEW_METRICS: { key: MetricKey; label: string; fmt: (n: number) => str
 
 const CLASS_METRICS: { key: MetricKey; label: string }[] = [
   { key: "kills", label: "平均擊敗" },
-  { key: "springConsumed", label: "平均耗用清泉" },
   { key: "deaths", label: "平均重傷" },
   { key: "assists", label: "平均助攻" },
   { key: "playerDamage", label: "平均對玩家傷害" },
@@ -68,6 +65,7 @@ const CLASS_METRICS: { key: MetricKey; label: string }[] = [
 ];
 
 function sum(players: PlayerStats[], key: MetricKey): number {
+  if (key === "kills") return players.reduce((s, p) => s + totalKillsOf(p), 0);
   return players.reduce((s, p) => s + Number(p[key] ?? 0), 0);
 }
 
@@ -226,53 +224,30 @@ function OverviewTab({
     );
   }, [match]);
 
-  const allyKills = sum(match.ally, "kills");
-  const enemyKills = sum(match.enemy, "kills");
-  const overviewMetrics = OVERVIEW_METRICS.filter(
-    (m) => hasSpring || m.key !== "springConsumed"
-  );
+  const allyRawKills = match.ally.reduce((s, p) => s + p.kills, 0);
+  const allySpring = match.ally.reduce((s, p) => s + (p.springConsumed ?? 0), 0);
+  const allyTotalKills = allyRawKills + allySpring;
+  const enemyRawKills = match.enemy.reduce((s, p) => s + p.kills, 0);
+  const enemySpring = match.enemy.reduce((s, p) => s + (p.springConsumed ?? 0), 0);
+  const enemyTotalKills = enemyRawKills + enemySpring;
+  const allyDeaths = sum(match.ally, "deaths");
+  const allyAssists = sum(match.ally, "assists");
+  const enemyDeaths = sum(match.enemy, "deaths");
+  const enemyAssists = sum(match.enemy, "assists");
 
   return (
     <div className="flex flex-col gap-5">
-      <div
-        className={`grid grid-cols-2 gap-3 ${
-          hasSpring ? "sm:grid-cols-3 lg:grid-cols-6" : "sm:grid-cols-4"
-        }`}
-      >
+      <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">
         <StatTile
           label="我方 KDA"
-          value={fmtKda(
-            allyKills,
-            sum(match.ally, "deaths"),
-            sum(match.ally, "assists")
-          )}
-          sub={`${fmtInt(allyKills)} / ${fmtInt(
-            sum(match.ally, "deaths")
-          )} / ${fmtInt(sum(match.ally, "assists"))}`}
+          value={fmtKda(allyTotalKills, allyDeaths, allyAssists)}
+          sub={`${fmtInt(allyTotalKills)} / ${fmtInt(allyDeaths)} / ${fmtInt(allyAssists)}`}
         />
         <StatTile
           label="對方 KDA"
-          value={fmtKda(
-            enemyKills,
-            sum(match.enemy, "deaths"),
-            sum(match.enemy, "assists")
-          )}
-          sub={`${fmtInt(enemyKills)} / ${fmtInt(
-            sum(match.enemy, "deaths")
-          )} / ${fmtInt(sum(match.enemy, "assists"))}`}
+          value={fmtKda(enemyTotalKills, enemyDeaths, enemyAssists)}
+          sub={`${fmtInt(enemyTotalKills)} / ${fmtInt(enemyDeaths)} / ${fmtInt(enemyAssists)}`}
         />
-        {hasSpring && (
-          <>
-            <StatTile
-              label="我方耗用清泉"
-              value={fmtInt(sum(match.ally, "springConsumed"))}
-            />
-            <StatTile
-              label="對方耗用清泉"
-              value={fmtInt(sum(match.enemy, "springConsumed"))}
-            />
-          </>
-        )}
         <StatTile
           label="我方對玩家傷害"
           value={fmtCompact(sum(match.ally, "playerDamage"))}
@@ -289,13 +264,30 @@ function OverviewTab({
           <SeriesLegend items={legendItems} />
         </div>
         <div className="flex flex-col gap-3.5">
-          {overviewMetrics.map((m) => (
+          {OVERVIEW_METRICS.map((m) => (
             <CompareRow
               key={m.key}
-              label={m.label}
+              label={hasSpring && m.key === "kills" ? "擊敗/清泉" : m.label}
               a={sum(match.ally, m.key)}
               b={sum(match.enemy, m.key)}
               fmt={m.fmt}
+              valueWidth={hasSpring ? "w-28" : "w-20"}
+              labels={
+                hasSpring && m.key === "kills"
+                  ? [
+                      `${fmtInt(allyTotalKills)} (${fmtInt(allyRawKills)}/${fmtInt(allySpring)})`,
+                      `${fmtInt(enemyTotalKills)} (${fmtInt(enemyRawKills)}/${fmtInt(enemySpring)})`,
+                    ]
+                  : undefined
+              }
+              titles={
+                hasSpring && m.key === "kills"
+                  ? [
+                      `合計 ${fmtInt(allyTotalKills)}（擊敗 ${fmtInt(allyRawKills)}＋清泉 ${fmtInt(allySpring)}）`,
+                      `合計 ${fmtInt(enemyTotalKills)}（擊敗 ${fmtInt(enemyRawKills)}＋清泉 ${fmtInt(enemySpring)}）`,
+                    ]
+                  : undefined
+              }
             />
           ))}
         </div>
@@ -365,12 +357,13 @@ function ClassTab({
   const [selectedCls, setSelectedCls] = useState<string | null>(null);
   const [selectedPlayer, setSelectedPlayer] = useState<PlayerStats | null>(null);
   const classMetrics = useMemo(
-    () => CLASS_METRICS.filter((m) => hasSpring || m.key !== "springConsumed"),
+    () =>
+      CLASS_METRICS.map((m) =>
+        hasSpring && m.key === "kills" ? { ...m, label: "平均擊敗/清泉" } : m
+      ),
     [hasSpring]
   );
-  const activeMetric =
-    classMetrics.find((m) => m.key === metric)?.key ?? classMetrics[0].key;
-  const metricLabel = classMetrics.find((m) => m.key === activeMetric)!.label;
+  const metricLabel = classMetrics.find((m) => m.key === metric)!.label;
 
   const classes = useMemo(() => {
     const set = new Set<string>();
@@ -382,10 +375,10 @@ function ClassTab({
     () =>
       classes.map((cls) => ({
         cls,
-        ally: avg(match.ally.filter((p) => p.cls === cls), activeMetric),
-        enemy: avg(match.enemy.filter((p) => p.cls === cls), activeMetric),
+        ally: avg(match.ally.filter((p) => p.cls === cls), metric),
+        enemy: avg(match.enemy.filter((p) => p.cls === cls), metric),
       })),
-    [classes, match, activeMetric]
+    [classes, match, metric]
   );
 
   const sidePlayers = tableSide === 0 ? match.ally : match.enemy;
@@ -394,20 +387,23 @@ function ClassTab({
       classes
         .map((cls) => {
           const group = sidePlayers.filter((p) => p.cls === cls);
-          return group.length === 0
-            ? null
-            : {
-                cls,
-                count: group.length,
-                kills: avg(group, "kills"),
-                springConsumed: avg(group, "springConsumed"),
-                deaths: avg(group, "deaths"),
-                assists: avg(group, "assists"),
-                playerDamage: avg(group, "playerDamage"),
-                buildingDamage: avg(group, "buildingDamage"),
-                healing: avg(group, "healing"),
-                damageTaken: avg(group, "damageTaken"),
-              };
+          if (group.length === 0) return null;
+          const rawKills = group.reduce((s, p) => s + p.kills, 0) / group.length;
+          const spring =
+            group.reduce((s, p) => s + (p.springConsumed ?? 0), 0) / group.length;
+          return {
+            cls,
+            count: group.length,
+            rawKills,
+            spring,
+            totalKills: rawKills + spring,
+            deaths: avg(group, "deaths"),
+            assists: avg(group, "assists"),
+            playerDamage: avg(group, "playerDamage"),
+            buildingDamage: avg(group, "buildingDamage"),
+            healing: avg(group, "healing"),
+            damageTaken: avg(group, "damageTaken"),
+          };
         })
         .filter((r) => r !== null),
     [classes, sidePlayers]
@@ -426,7 +422,7 @@ function ClassTab({
               key={m.key}
               onClick={() => setMetric(m.key)}
               className={`rounded-full px-3 py-1 text-xs cursor-pointer ${
-                activeMetric === m.key
+                metric === m.key
                   ? "bg-accent text-white"
                   : "border border-bdr text-ink2 hover:bg-wash"
               }`}
@@ -504,10 +500,9 @@ function ClassTab({
               <tr className="border-b border-bdr text-left text-xs text-muted">
                 <th className="py-2 pr-3 font-normal">職業</th>
                 <th className="py-2 pr-3 text-right font-normal">人數</th>
-                <th className="py-2 pr-3 text-right font-normal">擊敗</th>
-                {hasSpring && (
-                  <th className="py-2 pr-3 text-right font-normal">耗用清泉</th>
-                )}
+                <th className="py-2 pr-3 text-right font-normal">
+                  {hasSpring ? "擊敗/清泉" : "擊敗"}
+                </th>
                 <th className="py-2 pr-3 text-right font-normal">重傷</th>
                 <th className="py-2 pr-3 text-right font-normal">助攻</th>
                 <th className="py-2 pr-3 text-right font-normal">對玩家傷害</th>
@@ -525,12 +520,14 @@ function ClassTab({
                 >
                   <td className="py-2 pr-3 font-medium">{r.cls}</td>
                   <td className="py-2 pr-3 text-right">{r.count}</td>
-                  <td className="py-2 pr-3 text-right">{fmtAvg(r.kills)}</td>
-                  {hasSpring && (
-                    <td className="py-2 pr-3 text-right">
-                      {fmtAvg(r.springConsumed)}
-                    </td>
-                  )}
+                  <td
+                    className="py-2 pr-3 text-right"
+                    title={hasSpring ? `平均合計 ${fmtAvg(r.totalKills)}` : undefined}
+                  >
+                    {hasSpring
+                      ? `${fmtAvg(r.rawKills)}/${fmtAvg(r.spring)}`
+                      : fmtAvg(r.rawKills)}
+                  </td>
                   <td className="py-2 pr-3 text-right">{fmtAvg(r.deaths)}</td>
                   <td className="py-2 pr-3 text-right">{fmtAvg(r.assists)}</td>
                   <td className="py-2 pr-3 text-right">{fmtAvg(r.playerDamage)}</td>
@@ -586,7 +583,6 @@ const PLAYER_COLUMNS: { key: SortKey; label: string; numeric: boolean }[] = [
   { key: "name", label: "玩家", numeric: false },
   { key: "cls", label: "職業", numeric: false },
   { key: "kills", label: "擊敗", numeric: true },
-  { key: "springConsumed", label: "耗用清泉", numeric: true },
   { key: "deaths", label: "重傷", numeric: true },
   { key: "assists", label: "助攻", numeric: true },
   { key: "kda", label: "KDA", numeric: true },
@@ -617,7 +613,10 @@ function PlayersTab({
   const [clsDetail, setClsDetail] = useState<string | null>(null);
 
   const playerColumns = useMemo(
-    () => PLAYER_COLUMNS.filter((c) => hasSpring || c.key !== "springConsumed"),
+    () =>
+      PLAYER_COLUMNS.map((c) =>
+        hasSpring && c.key === "kills" ? { ...c, label: "擊敗/清泉" } : c
+      ),
     [hasSpring]
   );
 
@@ -634,13 +633,9 @@ function PlayersTab({
     if (clsFilter) list = list.filter((p) => p.cls === clsFilter);
     if (search.trim())
       list = list.filter((p) => p.name.includes(search.trim()));
-    const valOf = (p: PlayerStats): number | string =>
-      sortKey === "kda"
-        ? kdaOf(p.kills, p.deaths, p.assists)
-        : p[sortKey as keyof PlayerStats] ?? 0;
     return [...list].sort((a, b) => {
-      const va = valOf(a);
-      const vb = valOf(b);
+      const va = playerSortValue(a, sortKey);
+      const vb = playerSortValue(b, sortKey);
       const cmp =
         typeof va === "string"
           ? va.localeCompare(String(vb), "zh-TW")
@@ -750,16 +745,16 @@ function PlayersTab({
                     {p.cls}
                   </button>
                 </td>
-                <td className="py-2 pr-3 text-right">{fmtInt(p.kills)}</td>
-                {hasSpring && (
-                  <td className="py-2 pr-3 text-right">
-                    {fmtInt(p.springConsumed ?? 0)}
-                  </td>
-                )}
+                <td
+                  className="py-2 pr-3 text-right"
+                  title={hasSpring ? `合計 ${fmtInt(totalKillsOf(p))}` : undefined}
+                >
+                  {fmtKills(p.kills, hasSpring ? (p.springConsumed ?? 0) : null)}
+                </td>
                 <td className="py-2 pr-3 text-right">{fmtInt(p.deaths)}</td>
                 <td className="py-2 pr-3 text-right">{fmtInt(p.assists)}</td>
                 <td className="py-2 pr-3 text-right">
-                  {fmtKda(p.kills, p.deaths, p.assists)}
+                  {fmtKda(p.kills, p.deaths, p.assists, p.springConsumed)}
                 </td>
                 <td className="py-2 pr-3 text-right" title={fmtInt(p.playerDamage)}>
                   {fmtCompact(p.playerDamage)}
@@ -815,7 +810,6 @@ const TEAM_METRICS: { key: MetricKey; label: string; fmt: (n: number) => string 
   { key: "healing", label: "治療值", fmt: fmtCompact },
   { key: "damageTaken", label: "承受傷害", fmt: fmtCompact },
   { key: "kills", label: "擊敗", fmt: fmtInt },
-  { key: "springConsumed", label: "耗用清泉", fmt: fmtInt },
   { key: "deaths", label: "重傷", fmt: fmtInt },
   { key: "assists", label: "助攻", fmt: fmtInt },
   { key: "resources", label: "資源", fmt: fmtInt },
@@ -937,7 +931,10 @@ function TeamsTab({
   const activeMembers = activeTeam ? (groups.get(activeTeam) ?? []) : [];
 
   const teamMetrics = useMemo(
-    () => TEAM_METRICS.filter((m) => hasSpring || m.key !== "springConsumed"),
+    () =>
+      TEAM_METRICS.map((m) =>
+        hasSpring && m.key === "kills" ? { ...m, label: "擊敗/清泉" } : m
+      ),
     [hasSpring]
   );
   const metricDef =
@@ -1183,8 +1180,9 @@ function TeamsTab({
           const members = groups.get(t)!;
           const isUn = t === UNASSIGNED_LABEL;
           const active = activeTeam === t;
-          const k = sum(members, "kills");
-          const spring = sum(members, "springConsumed");
+          const rawK = members.reduce((s, p) => s + p.kills, 0);
+          const spring = members.reduce((s, p) => s + (p.springConsumed ?? 0), 0);
+          const k = rawK + spring;
           const d = sum(members, "deaths");
           const a = sum(members, "assists");
           const toggle = () => setActiveTeam(active ? null : t);
@@ -1221,8 +1219,10 @@ function TeamsTab({
                 </dd>
                 {hasSpring && (
                   <>
-                    <dt className="text-muted">耗用清泉</dt>
-                    <dd className="text-right">{fmtInt(spring)}</dd>
+                    <dt className="text-muted">擊敗/清泉</dt>
+                    <dd className="text-right" title={`合計 ${fmtInt(k)}`}>
+                      {fmtInt(rawK)}/{fmtInt(spring)}
+                    </dd>
                   </>
                 )}
                 <dt className="text-muted">對玩家傷害</dt>
@@ -1400,8 +1400,7 @@ function TeamMemberSection({
               <SortTh label="玩家" k="name" sort={sort} numeric={false} />
               <SortTh label="職業" k="cls" sort={sort} numeric={false} />
               <th className="py-2 pr-3 font-normal">副職</th>
-              <SortTh label="擊敗" k="kills" sort={sort} />
-              {hasSpring && <SortTh label="耗用清泉" k="springConsumed" sort={sort} />}
+              <SortTh label={hasSpring ? "擊敗/清泉" : "擊敗"} k="kills" sort={sort} />
               <SortTh label="重傷" k="deaths" sort={sort} />
               <SortTh label="助攻" k="assists" sort={sort} />
               <SortTh label="KDA" k="kda" sort={sort} />
@@ -1436,16 +1435,16 @@ function TeamMemberSection({
                     <span className="text-xs text-muted">—</span>
                   )}
                 </td>
-                <td className="py-2 pr-3 text-right">{fmtInt(p.kills)}</td>
-                {hasSpring && (
-                  <td className="py-2 pr-3 text-right">
-                    {fmtInt(p.springConsumed ?? 0)}
-                  </td>
-                )}
+                <td
+                  className="py-2 pr-3 text-right"
+                  title={hasSpring ? `合計 ${fmtInt(totalKillsOf(p))}` : undefined}
+                >
+                  {fmtKills(p.kills, hasSpring ? (p.springConsumed ?? 0) : null)}
+                </td>
                 <td className="py-2 pr-3 text-right">{fmtInt(p.deaths)}</td>
                 <td className="py-2 pr-3 text-right">{fmtInt(p.assists)}</td>
                 <td className="py-2 pr-3 text-right">
-                  {fmtKda(p.kills, p.deaths, p.assists)}
+                  {fmtKda(p.kills, p.deaths, p.assists, p.springConsumed)}
                 </td>
                 <td className="py-2 pr-3 text-right" title={fmtInt(p.playerDamage)}>
                   {fmtCompact(p.playerDamage)}

@@ -2,8 +2,8 @@
 
 import { useEffect, useMemo } from "react";
 import type { PlayerStats } from "@/lib/types";
-import { hasSpringData, metricAppliesToClass } from "@/lib/types";
-import { fmtAvg, fmtCompact, fmtInt, fmtKda } from "@/lib/format";
+import { hasSpringData, metricAppliesToClass, totalKillsOf } from "@/lib/types";
+import { fmtAvg, fmtCompact, fmtInt, fmtKda, fmtKills } from "@/lib/format";
 import {
   ALLY_COLOR,
   ENEMY_COLOR,
@@ -16,7 +16,6 @@ import { SortTh, useSortedPlayers } from "./sortable";
 
 const SHARE_METRICS: { key: keyof PlayerStats; label: string }[] = [
   { key: "kills", label: "擊敗" },
-  { key: "springConsumed", label: "耗用清泉" },
   { key: "assists", label: "助攻" },
   { key: "playerDamage", label: "對玩家傷害" },
   { key: "buildingDamage", label: "對建築傷害" },
@@ -28,6 +27,7 @@ const SHARE_METRICS: { key: keyof PlayerStats; label: string }[] = [
 ];
 
 function numOf(p: PlayerStats, key: keyof PlayerStats): number {
+  if (key === "kills") return totalKillsOf(p);
   return Number(p[key] ?? 0);
 }
 
@@ -38,7 +38,6 @@ const VS_ENEMY_METRICS: {
   fmt: (n: number) => string;
 }[] = [
   { key: "kills", label: "平均擊敗", fmt: fmtAvg },
-  { key: "springConsumed", label: "平均耗用清泉", fmt: fmtAvg },
   { key: "deaths", label: "平均重傷", fmt: fmtAvg },
   { key: "assists", label: "平均助攻", fmt: fmtAvg },
   { key: "playerDamage", label: "平均對玩家傷害", fmt: fmtCompact },
@@ -75,6 +74,7 @@ export default function ClassDetailModal({
   }, [onClose]);
 
   const hasSpring = hasSpringData(team) || hasSpringData(opponents);
+  const killsLabel = hasSpring ? "擊敗/清泉" : "擊敗";
 
   const rawMembers = useMemo(
     () => team.filter((p) => p.cls === cls),
@@ -91,10 +91,8 @@ export default function ClassDetailModal({
   const shares = useMemo(() => {
     const totalOf = (players: PlayerStats[], key: keyof PlayerStats) =>
       players.reduce((s, p) => s + numOf(p, key), 0);
-    return SHARE_METRICS.filter(
-      ({ key }) =>
-        (hasSpring || key !== "springConsumed") &&
-        metricAppliesToClass(key as string, cls)
+    return SHARE_METRICS.filter(({ key }) =>
+      metricAppliesToClass(key as string, cls)
     )
       .map(({ key, label }) => {
         const value = totalOf(members, key);
@@ -105,7 +103,7 @@ export default function ClassDetailModal({
         const rank = classTotals.filter((t) => t > value).length + 1;
         return {
           key,
-          label,
+          label: key === "kills" ? killsLabel : label,
           value,
           ratio: teamTotal > 0 ? value / teamTotal : 0,
           rank,
@@ -113,10 +111,11 @@ export default function ClassDetailModal({
         };
       })
       .filter((s) => s.teamTotal > 0);
-  }, [hasSpring, members, team, allClasses, cls]);
+  }, [killsLabel, members, team, allClasses, cls]);
 
-  const kills = members.reduce((s, p) => s + p.kills, 0);
+  const rawKills = members.reduce((s, p) => s + p.kills, 0);
   const springConsumed = members.reduce((s, p) => s + (p.springConsumed ?? 0), 0);
+  const totalKills = rawKills + springConsumed;
   const deaths = members.reduce((s, p) => s + p.deaths, 0);
   const assists = members.reduce((s, p) => s + p.assists, 0);
 
@@ -130,13 +129,11 @@ export default function ClassDetailModal({
       players.length
         ? players.reduce((s, p) => s + numOf(p, key), 0) / players.length
         : 0;
-    return VS_ENEMY_METRICS.filter(
-      ({ key }) =>
-        (hasSpring || key !== "springConsumed") &&
-        metricAppliesToClass(key as string, cls)
+    return VS_ENEMY_METRICS.filter(({ key }) =>
+      metricAppliesToClass(key as string, cls)
     ).map(({ key, label, fmt }) => ({
       key,
-      label,
+      label: key === "kills" && hasSpring ? "平均擊敗/清泉" : label,
       fmt,
       a: avgOf(members, key),
       b: avgOf(enemyMembers, key),
@@ -184,20 +181,23 @@ export default function ClassDetailModal({
           </button>
         </div>
 
-        <div
-          className={`grid grid-cols-2 gap-3 ${hasSpring ? "sm:grid-cols-3" : "sm:grid-cols-5"}`}
-        >
+        <div className="grid grid-cols-2 gap-3 sm:grid-cols-5">
           <StatTile label="人數" value={members.length} />
-          <StatTile label="總擊敗" value={fmtInt(kills)} />
-          {hasSpring && (
-            <StatTile label="總耗用清泉" value={fmtInt(springConsumed)} />
-          )}
+          <StatTile
+            label={hasSpring ? "總擊敗/清泉" : "總擊敗"}
+            value={fmtInt(totalKills)}
+            sub={
+              hasSpring
+                ? `擊敗 ${fmtInt(rawKills)} / 清泉 ${fmtInt(springConsumed)}`
+                : undefined
+            }
+          />
           <StatTile label="總重傷" value={fmtInt(deaths)} />
           <StatTile label="總助攻" value={fmtInt(assists)} />
           <StatTile
             label="職業 KDA"
-            value={fmtKda(kills, deaths, assists)}
-            sub="（擊敗＋助攻）÷ 重傷"
+            value={fmtKda(totalKills, deaths, assists)}
+            sub={hasSpring ? "（擊敗＋清泉＋助攻）÷ 重傷" : "（擊敗＋助攻）÷ 重傷"}
           />
         </div>
 
@@ -264,8 +264,7 @@ export default function ClassDetailModal({
             <thead>
               <tr className="border-b border-bdr text-left text-xs text-muted">
                 <SortTh label="玩家" k="name" sort={sort} numeric={false} />
-                <SortTh label="擊敗" k="kills" sort={sort} />
-                {hasSpring && <SortTh label="耗用清泉" k="springConsumed" sort={sort} />}
+                <SortTh label={killsLabel} k="kills" sort={sort} />
                 <SortTh label="重傷" k="deaths" sort={sort} />
                 <SortTh label="助攻" k="assists" sort={sort} />
                 <SortTh label="KDA" k="kda" sort={sort} />
@@ -291,16 +290,16 @@ export default function ClassDetailModal({
                   className="cursor-pointer border-b border-grid hover:bg-wash"
                 >
                   <td className="py-2 pr-3 font-medium">{p.name}</td>
-                  <td className="py-2 pr-3 text-right">{fmtInt(p.kills)}</td>
-                  {hasSpring && (
-                    <td className="py-2 pr-3 text-right">
-                      {fmtInt(p.springConsumed ?? 0)}
-                    </td>
-                  )}
+                  <td
+                    className="py-2 pr-3 text-right"
+                    title={hasSpring ? `合計 ${fmtInt(totalKillsOf(p))}` : undefined}
+                  >
+                    {fmtKills(p.kills, hasSpring ? (p.springConsumed ?? 0) : null)}
+                  </td>
                   <td className="py-2 pr-3 text-right">{fmtInt(p.deaths)}</td>
                   <td className="py-2 pr-3 text-right">{fmtInt(p.assists)}</td>
                   <td className="py-2 pr-3 text-right">
-                    {fmtKda(p.kills, p.deaths, p.assists)}
+                    {fmtKda(p.kills, p.deaths, p.assists, p.springConsumed)}
                   </td>
                   <td className="py-2 pr-3 text-right" title={fmtInt(p.playerDamage)}>
                     {fmtCompact(p.playerDamage)}

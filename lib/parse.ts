@@ -104,7 +104,7 @@ export function parseGuildWarCsv(text: string): ParsedMatch {
   if (sections[0].players.length === 0 || sections[1].players.length === 0) {
     throw new Error("CSV 格式錯誤：幫會區塊內沒有玩家資料");
   }
-  // 若同場任一玩家含新版耗用清泉資料，其餘缺值補 0 以維持同場格式一致
+  // 若同場任一玩家含新版「擊敗/清泉」資料，其餘缺值補 0 以維持同場格式一致
   const anySpring = sections.some((s) =>
     s.players.some((p) => p.springConsumed !== null)
   );

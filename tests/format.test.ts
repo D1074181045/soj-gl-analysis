@@ -1,10 +1,26 @@
 import { describe, expect, it } from "vitest";
-import { fmtAvg, fmtCompact, fmtDate, fmtInt, fmtKda, fmtPct, kdaOf } from "@/lib/format";
+import {
+  fmtAvg,
+  fmtCompact,
+  fmtDate,
+  fmtInt,
+  fmtKda,
+  fmtKills,
+  fmtPct,
+  kdaOf,
+} from "@/lib/format";
 
 describe("format helpers", () => {
   it("formats integers with zh-TW thousands separators", () => {
     expect(fmtInt(0)).toBe("0");
     expect(fmtInt(1234567)).toBe("1,234,567");
+  });
+
+  it("formats kills as plain integer for legacy and kills/spring for new format", () => {
+    expect(fmtKills(31, null)).toBe("31");
+    expect(fmtKills(0, 0)).toBe("0/0");
+    expect(fmtKills(38, 6)).toBe("38/6");
+    expect(fmtKills(1234, 56)).toBe("1,234/56");
   });
 
   it("compacts numbers >= 10,000 while keeping smaller values intact", () => {
@@ -15,12 +31,15 @@ describe("format helpers", () => {
     expect(fmtCompact(1720000000)).toBe("17.2億");
   });
 
-  it("computes KDA using max(deaths, 1) to avoid division by zero", () => {
+  it("computes KDA using (kills + spring + assists) / max(deaths, 1)", () => {
     expect(kdaOf(10, 0, 20)).toBe(30);
     expect(kdaOf(10, 1, 20)).toBe(30);
     expect(kdaOf(10, 4, 20)).toBe(7.5);
+    expect(kdaOf(10, 4, 20, null)).toBe(7.5);
+    expect(kdaOf(10, 4, 20, 6)).toBe(9);
     expect(fmtKda(10, 0, 20)).toBe("30.0");
-    expect(fmtKda(0, 0, 0)).toBe("0.0");
+    expect(fmtKda(10, 4, 20, 6)).toBe("9.0");
+    expect(fmtKda(0, 0, 0, 0)).toBe("0.0");
   });
 
   it("formats averages cleanly without trailing .0 and compacts large values", () => {

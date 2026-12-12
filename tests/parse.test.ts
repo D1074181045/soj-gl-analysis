@@ -80,7 +80,7 @@ describe("parseGuildWarCsv", () => {
       springConsumed: 0,
       purify: 16,
     });
-    // 耗用清泉可大於擊敗次數（1/2）
+    // 清泉數可大於一般擊敗數（1/2，總擊敗 3）
     expect(match.enemy.players[0]).toMatchObject({
       name: "外功攻擊",
       cls: "滄瀾",

@@ -14,12 +14,28 @@ export function fmtCompact(n: number): string {
   return compact.format(n);
 }
 
-export function kdaOf(kills: number, deaths: number, assists: number): number {
-  return (kills + assists) / Math.max(deaths, 1);
+export function fmtKills(kills: number, springConsumed: number | null): string {
+  return springConsumed === null
+    ? fmtInt(kills)
+    : `${fmtInt(kills)}/${fmtInt(springConsumed)}`;
 }
 
-export function fmtKda(kills: number, deaths: number, assists: number): string {
-  return kdaOf(kills, deaths, assists).toFixed(1);
+export function kdaOf(
+  kills: number,
+  deaths: number,
+  assists: number,
+  springConsumed?: number | null
+): number {
+  return (kills + (springConsumed ?? 0) + assists) / Math.max(deaths, 1);
+}
+
+export function fmtKda(
+  kills: number,
+  deaths: number,
+  assists: number,
+  springConsumed?: number | null
+): string {
+  return kdaOf(kills, deaths, assists, springConsumed).toFixed(1);
 }
 
 export function fmtAvg(n: number): string {

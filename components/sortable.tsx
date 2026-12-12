@@ -2,6 +2,7 @@
 
 import { useMemo, useState } from "react";
 import type { PlayerStats } from "@/lib/types";
+import { totalKillsOf } from "@/lib/types";
 import { kdaOf } from "@/lib/format";
 
 // 共用的表格排序狀態：點同一欄切換方向，換欄時用該欄預設方向
@@ -37,9 +38,10 @@ export function sortBy<T>(
   });
 }
 
-// 玩家統計表共用的欄位取值（含 KDA 虛擬欄位）
+// 玩家統計表共用的欄位取值（kills 以 擊敗+清泉 排序，KDA 同步併入清泉）
 export function playerSortValue(p: PlayerStats, key: string): number | string {
-  if (key === "kda") return kdaOf(p.kills, p.deaths, p.assists);
+  if (key === "kills") return totalKillsOf(p);
+  if (key === "kda") return kdaOf(p.kills, p.deaths, p.assists, p.springConsumed);
   const v = p[key as keyof PlayerStats];
   return typeof v === "string" ? v : Number(v ?? 0);
 }

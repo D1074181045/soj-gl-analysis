@@ -42,7 +42,7 @@ export interface PlayersTable {
   name: string;
   cls: string;
   kills: number;
-  spring_consumed: number | null; // 新版「擊敗/清泉」的耗用清泉數；舊版為 null
+  spring_consumed: number | null; // 新版「擊敗/清泉」的清泉數；舊版為 null；總擊敗為 kills + (spring_consumed ?? 0)
   assists: number;
   resources: number;
   player_damage: number;

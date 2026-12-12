@@ -12,7 +12,8 @@ import {
   YAxis,
 } from "recharts";
 import type { PlayerHistoryEntry } from "@/lib/data";
-import { fmtAvg, fmtCompact, fmtDate, fmtInt, fmtKda, kdaOf } from "@/lib/format";
+import { totalKillsOf } from "@/lib/types";
+import { fmtAvg, fmtCompact, fmtDate, fmtInt, fmtKda, fmtKills, kdaOf } from "@/lib/format";
 import { ChartTooltip, StatTile } from "./viz";
 
 type MetricKey =
@@ -35,6 +36,11 @@ const METRICS: { key: MetricKey; label: string }[] = [
   { key: "damageTaken", label: "承受傷害" },
   { key: "resources", label: "資源" },
 ];
+
+function metricValue(e: PlayerHistoryEntry, k: MetricKey): number {
+  if (k === "kills") return totalKillsOf(e.stats);
+  return e.stats[k];
+}
 
 export default function PlayerCompare({
   entries,
@@ -63,13 +69,26 @@ export default function PlayerCompare({
       .slice(0, 60);
   }, [byName, search]);
 
-  const history = selected ? byName.get(selected) ?? [] : [];
+  const history = useMemo(
+    () => (selected ? byName.get(selected) ?? [] : []),
+    [selected, byName]
+  );
+  const hasAnySpring = useMemo(
+    () => history.some((e) => e.stats.springConsumed !== null),
+    [history]
+  );
+  const killsLabel = hasAnySpring ? "擊敗/清泉" : "擊敗";
+  const metrics = useMemo(
+    () =>
+      METRICS.map((m) => (m.key === "kills" ? { ...m, label: killsLabel } : m)),
+    [killsLabel]
+  );
 
   const chartData = useMemo(
     () =>
       history.map((e, i) => ({
         label: `#${i + 1} vs ${e.opponentName}`,
-        value: e.stats[metric],
+        value: metricValue(e, metric),
       })),
     [history, metric]
   );
@@ -77,7 +96,8 @@ export default function PlayerCompare({
   const averages = useMemo(() => {
     if (history.length === 0) return null;
     const n = history.length;
-    const s = (k: MetricKey) => history.reduce((acc, e) => acc + e.stats[k], 0);
+    const s = (k: MetricKey) =>
+      history.reduce((acc, e) => acc + metricValue(e, k), 0);
     return {
       matches: n,
       kills: s("kills") / n,
@@ -154,7 +174,10 @@ export default function PlayerCompare({
             <div className="flex flex-col gap-5">
               <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-6">
                 <StatTile label="場次" value={averages.matches} />
-                <StatTile label="場均擊敗" value={fmtAvg(averages.kills)} />
+                <StatTile
+                  label={hasAnySpring ? "場均擊敗/清泉" : "場均擊敗"}
+                  value={fmtAvg(averages.kills)}
+                />
                 <StatTile label="場均重傷" value={fmtAvg(averages.deaths)} />
                 <StatTile label="場均助攻" value={fmtAvg(averages.assists)} />
                 <StatTile label="總 KDA" value={averages.kda.toFixed(1)} />
@@ -167,10 +190,10 @@ export default function PlayerCompare({
               <section className="rounded-xl border border-bdr bg-surface p-5">
                 <h2 className="mb-3 font-semibold">
                   {selected} — 各場次「
-                  {METRICS.find((m) => m.key === metric)!.label}」
+                  {metrics.find((m) => m.key === metric)!.label}」
                 </h2>
                 <div className="mb-4 flex flex-wrap gap-1.5">
-                  {METRICS.map((m) => (
+                  {metrics.map((m) => (
                     <button
                       key={m.key}
                       onClick={() => setMetric(m.key)}
@@ -206,7 +229,7 @@ export default function PlayerCompare({
                     />
                     <Bar
                       dataKey="value"
-                      name={METRICS.find((m) => m.key === metric)!.label}
+                      name={metrics.find((m) => m.key === metric)!.label}
                       fill="var(--accent)"
                       radius={[4, 4, 0, 0]}
                       maxBarSize={24}
@@ -224,7 +247,7 @@ export default function PlayerCompare({
                         <th className="py-2 pr-3 font-normal">場次</th>
                         <th className="py-2 pr-3 font-normal">陣營</th>
                         <th className="py-2 pr-3 font-normal">職業</th>
-                        <th className="py-2 pr-3 text-right font-normal">擊敗</th>
+                        <th className="py-2 pr-3 text-right font-normal">{killsLabel}</th>
                         <th className="py-2 pr-3 text-right font-normal">重傷</th>
                         <th className="py-2 pr-3 text-right font-normal">助攻</th>
                         <th className="py-2 pr-3 text-right font-normal">KDA</th>
@@ -260,11 +283,25 @@ export default function PlayerCompare({
                             </span>
                           </td>
                           <td className="py-2 pr-3 text-ink2">{e.stats.cls}</td>
-                          <td className="py-2 pr-3 text-right">{fmtInt(e.stats.kills)}</td>
+                          <td
+                            className="py-2 pr-3 text-right"
+                            title={
+                              e.stats.springConsumed !== null
+                                ? `合計 ${fmtInt(totalKillsOf(e.stats))}`
+                                : undefined
+                            }
+                          >
+                            {fmtKills(e.stats.kills, e.stats.springConsumed)}
+                          </td>
                           <td className="py-2 pr-3 text-right">{fmtInt(e.stats.deaths)}</td>
                           <td className="py-2 pr-3 text-right">{fmtInt(e.stats.assists)}</td>
                           <td className="py-2 pr-3 text-right">
-                            {fmtKda(e.stats.kills, e.stats.deaths, e.stats.assists)}
+                            {fmtKda(
+                              e.stats.kills,
+                              e.stats.deaths,
+                              e.stats.assists,
+                              e.stats.springConsumed
+                            )}
                           </td>
                           <td
                             className="py-2 pr-3 text-right"
