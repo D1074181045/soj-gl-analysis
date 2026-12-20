@@ -14,8 +14,11 @@
 - **改動資料表結構必須同步補齊舊庫啟動遷移，並避開三方言陷阱**：
   - 既有資料庫不會重跑 `createTable().ifNotExists()`，新欄位必須在啟動遷移透過 introspection 補 `ALTER TABLE` 並保留既有資料。
   - 字串主鍵／唯一鍵／索引欄必須用 `keyText()`（MySQL 為 `varchar(191)`）；直接寫 `text` 在 SQLite／PG 正常，到 MySQL 建索引才會失敗。
-  - `bigint` 欄位在 PostgreSQL（`pg` 驅動）執行期回傳 `string` 而非 `number`；TypeScript 抓不到直接相加變字串串接，讀取或運算前必須以 `Number()` 正規化。
-  - 時間戳在 SQLite 回傳無時區 UTC 字串（`YYYY-MM-DD HH:MM:SS`），其他方言回傳 `Date`；讀取時必須經 `toIso()` 補 `Z`，否則瀏覽器會誤當本地時間解析。
+  - `bigint` 欄位以及 PostgreSQL（`pg` 驅動）的 `COUNT`／`SUM` 聚合結果（即便欄位是 `integer`）執行期回傳 `string` 而非 `number`；TypeScript 抓不到直接相加變字串串接，讀取或運算前必須以 `Number()` 正規化。
+  - 時間戳在 SQLite 回傳無時區 UTC 字串（`YYYY-MM-DD HH:MM:SS`），其他方言回傳 `Date`；讀取時必須經 `toIso()` 補 `Z`，否則瀏覽器會誤當本地時間解析。寫入 `played_at` 必須經 `toDbTimestamp()`（若在 SQLite 寫入含 `T` 的 ISO 字串，ASCII `'T' > ' '` 會讓 `COALESCE(played_at, created_at)` 在同一天靜默排錯）；且 `<input type="datetime-local">` 無時區，須在 client 轉成 UTC ISO 再送出（`playedAtIso`），避免 UTC 容器伺服器解析差 8 小時。
+  - 查詢勿寫 `ILIKE`（SQLite／MySQL 不支援）或 `\` 跳脫；模糊搜尋一律走 `likePattern()`（`LOWER(...) LIKE ... ESCAPE '!'`）。`getAllyRosterPage` 的 `WITH` CTE + `ROW_NUMBER()` 假設 MySQL 為 **8+**（不支援 MySQL 5.7）。
+- **場次時間排序與「最新職業」必須用 `COALESCE(played_at, created_at)`**：直接寫 `ORDER BY created_at` 不會有錯誤，但會讓補上傳舊戰報的排序與轉職後最新職業全部失真。
+- **異動場次或帳號資料後須補齊關聯路由的 `revalidatePath`**：更新／刪除場次（含重傳 CSV）除了 `/dashboard` 與 `/match/[id]`，漏補 `/players`、`/teams`、`/share/[share_token]` 不會報錯但會留著舊快取；修改 `username` 則須 `revalidatePath("/", "layout")` 才會更新右上角選單。
 - **`npm run lint` 不做型別檢查，改完必須跑 `npm run build`**：本專案無獨立 typecheck 指令，型別與 Next.js 路由檢查靠 `npm run build`（Turbopack 受限環境改跑 `npm run build -- --webpack`）。
 - **`scripts/*.mjs` 不受 `npm run build` 型別檢查**：變更資料庫 schema 或 CSV 解析邏輯時，必須手動同步檢查 `scripts/seed-test.mjs`（該腳本繞過應用程式直接寫庫）。
 - **勿動 `next.config.ts` 的 standalone 與外部套件設定**：移除後本機 `dev` 無感，但會導致 Docker 多階段映像缺檔，或讓打包器嘗試 bundle 原生／未啟用的資料庫驅動而失敗。
@@ -24,11 +27,15 @@
 ## 慣例與設計原因
 
 - **介面與數值呈現慣例**：UI 全為繁體中文；大數值以 `fmtCompact`（萬／億）壓縮並在 `title` 保留完整千分位值；數值表格一律加 `tabular-nums` 對齊位數。
+- **無限遞增列表的分頁慣例**：會隨場次／人數無限遞增的頁面（`/dashboard`、`/players`、`/teams`）一律採後端查詢＋URL 分頁（每頁 10 筆），避免一次撈回全部歷史或在前端寫死截斷（如舊版 `.slice(0, 60)`）；單場戰報（受遊戲人數限制）除外。
 - **遊戲結算 CSV 的領域語意**：
   - 「重傷」代表**死亡次數**，不是負面狀態。
   - 新版 CSV 將第 11 欄「化羽/清泉」改名為「復活/清泉」，但介面統一維持玩家慣稱 **「化羽/清泉」**。
   - 新版 CSV 第 3 欄 `擊敗/清泉` 的清泉屬於總擊敗的一部份（統計、排序與 KDA 均以 `kills + spring_consumed` 計算）；舊版 CSV 無此欄，入庫時 `spring_consumed` **必須存 `NULL` 而非 `0`**，用來區分「舊版（顯示 `擊敗`）」與「新版清泉 0 次（顯示 `擊敗/清泉` 與 `X/0`）」。
 - **職業專屬指標的比較母體**：化羽/清泉與焚骨不可放進「全隊貢獻佔比」（跨職業分母無意義）；在「本團貢獻」與「與各團對比」中，分母與排名人數**只算該團同職業成員**，避免因各團配置該職業人數不同而失真。
+- **編輯場次的刻意設計**：
+  - 重新上傳 CSV 覆蓋場次時，**只替換 `players` 與雙方人數**，刻意保留原 `public_id`、`share_token`、`match_team_assignments` 與手動改過的標題／幫會名，不可用「刪舊建新」實作（會弄斷分享連結與本場分團設定）。
+  - `matches.note` **刻意公開顯示於 `/share/[token]`**（已確認的需求，勿在資安檢視時誤藏）。
 - **本場分團歷史預設值只在「首次開啟編輯」時載入**：不可改在上傳或檢視頁面時自動寫入——一來避免唯讀瀏覽與分享頁產生寫入副作用，二來確保初始化後若將特定玩家切回「使用統一配置」（刪除本場覆寫列），下次重開編輯不會又被歷史紀錄蓋回來。
 
 ## 環境與驗證踩過的坑
