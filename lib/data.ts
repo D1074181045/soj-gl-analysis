@@ -89,6 +89,60 @@ export async function getUserMatches(userId: number): Promise<MatchSummary[]> {
   return rows.map(toSummary);
 }
 
+export interface MatchPage {
+  matches: MatchSummary[];
+  total: number;
+  page: number;
+  pageSize: number;
+  totalPages: number;
+}
+
+export async function getUserMatchesPage(
+  userId: number,
+  page = 1,
+  pageSize = 10
+): Promise<MatchPage> {
+  await ready();
+  const safeSize = Math.max(1, Math.trunc(pageSize));
+  const countRow = await db
+    .selectFrom("matches")
+    .select((eb) => eb.fn.countAll().as("total"))
+    .where("user_id", "=", userId)
+    .executeTakeFirst();
+  // count/bigint 在 PostgreSQL 可能回傳字串，統一轉數字
+  const total = Number(countRow?.total ?? 0);
+  const totalPages = Math.max(1, Math.ceil(total / safeSize));
+  const currentPage = Math.min(Math.max(1, Math.trunc(page) || 1), totalPages);
+
+  if (total === 0) {
+    return {
+      matches: [],
+      total: 0,
+      page: 1,
+      pageSize: safeSize,
+      totalPages: 1,
+    };
+  }
+
+  const rows = await db
+    .selectFrom("matches")
+    .selectAll()
+    .where("user_id", "=", userId)
+    .orderBy("created_at", "desc")
+    .orderBy("id", "desc")
+    .limit(safeSize)
+    .offset((currentPage - 1) * safeSize)
+    .execute();
+
+  return {
+    matches: rows.map(toSummary),
+    total,
+    page: currentPage,
+    pageSize: safeSize,
+    totalPages,
+  };
+}
+
 async function attachPlayers(match: MatchRow): Promise<MatchDetail> {
   const players = await db
     .selectFrom("players")

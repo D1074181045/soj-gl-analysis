@@ -250,4 +250,70 @@ describe("data layer privacy, new-format spring persistence, and roster aggregat
     expect(history.every((h) => h.matchId !== "1" && h.matchId !== String(newMatchId))).toBe(true);
     expect(await dataModule.getPlayerHistoryIndex(2)).toEqual([]);
   });
+
+  it("paginates user matches with DB limit/offset, clamping, ordering, and public_id", async () => {
+    const pagerUserId = await dbModule.insertReturningId("users", {
+      username: "pager",
+      password_hash: "hash3",
+    });
+
+    // 空使用者回傳 0 筆且總頁數至少為 1
+    expect(await dataModule.getUserMatchesPage(pagerUserId, 1, 10)).toEqual({
+      matches: [],
+      total: 0,
+      page: 1,
+      pageSize: 10,
+      totalPages: 1,
+    });
+
+    // 建立 12 筆場次（其中 11、12 同時間，驗證 created_at DESC 與 id DESC 排序且跨頁不重不漏）
+    for (let i = 1; i <= 12; i++) {
+      const day = Math.min(i, 11);
+      await dbModule.insertReturningId("matches", {
+        public_id: dbModule.newPublicId(),
+        user_id: pagerUserId,
+        title: `場次 ${i}`,
+        ally_name: "我方",
+        ally_count: 1,
+        enemy_name: "對方",
+        enemy_count: 1,
+        created_at: `2026-12-${String(day).padStart(2, "0")} 12:00:00`,
+      });
+    }
+
+    const p1 = await dataModule.getUserMatchesPage(pagerUserId, 1, 10);
+    expect(p1.total).toBe(12);
+    expect(p1.totalPages).toBe(2);
+    expect(p1.page).toBe(1);
+    expect(p1.pageSize).toBe(10);
+    expect(p1.matches.map((m) => m.title)).toEqual([
+      "場次 12",
+      "場次 11",
+      "場次 10",
+      "場次 9",
+      "場次 8",
+      "場次 7",
+      "場次 6",
+      "場次 5",
+      "場次 4",
+      "場次 3",
+    ]);
+    expect(p1.matches.every((m) => /^[A-Za-z0-9_-]{22}$/.test(m.id))).toBe(true);
+
+    const p2 = await dataModule.getUserMatchesPage(pagerUserId, 2, 10);
+    expect(p2.page).toBe(2);
+    expect(p2.matches.map((m) => m.title)).toEqual(["場次 2", "場次 1"]);
+
+    // 確保第 1 頁與第 2 頁無重複
+    const allIds = [...p1.matches, ...p2.matches].map((m) => m.id);
+    expect(new Set(allIds).size).toBe(12);
+
+    // 超出範圍與非法頁碼皆夾回合法邊界
+    expect((await dataModule.getUserMatchesPage(pagerUserId, 99, 10)).page).toBe(2);
+    expect((await dataModule.getUserMatchesPage(pagerUserId, 0, 10)).page).toBe(1);
+    expect((await dataModule.getUserMatchesPage(pagerUserId, -5, 10)).page).toBe(1);
+
+    // 帳號隔離：不可混入 owner 的場次
+    expect((await dataModule.getUserMatchesPage(2, 1, 10)).total).toBe(0);
+  });
 });
