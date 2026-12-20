@@ -1,5 +1,11 @@
 import { describe, expect, it } from "vitest";
-import { dashboardPageHref, getPageItems } from "@/components/Pagination";
+import {
+  buildPageHref,
+  dashboardPageHref,
+  firstQueryValue,
+  getPageItems,
+  parsePageParam,
+} from "@/components/Pagination";
 
 describe("pagination helpers", () => {
   it("lists all pages when total <= 7", () => {
@@ -22,5 +28,36 @@ describe("pagination helpers", () => {
     expect(dashboardPageHref("/dashboard", 1)).toBe("/dashboard");
     expect(dashboardPageHref("/dashboard", 2)).toBe("/dashboard?page=2");
     expect(dashboardPageHref("/dashboard", 12)).toBe("/dashboard?page=12");
+  });
+
+  it("builds multi-parameter pagination URLs with custom pageParam", () => {
+    expect(
+      buildPageHref("/players", 1, {
+        pageParam: "mp",
+        params: { q: "明", p: "2", player: "阿明", mp: "3" },
+      })
+    ).toBe("/players?q=%E6%98%8E&p=2&player=%E9%98%BF%E6%98%8E");
+
+    expect(
+      buildPageHref("/players", 3, {
+        pageParam: "mp",
+        params: { q: "", player: "阿明", mp: "1" },
+      })
+    ).toBe("/players?player=%E9%98%BF%E6%98%8E&mp=3");
+  });
+
+  it("parses query values and positive integer page params safely", () => {
+    expect(firstQueryValue(undefined)).toBeUndefined();
+    expect(firstQueryValue("abc")).toBe("abc");
+    expect(firstQueryValue(["first", "second"])).toBe("first");
+
+    expect(parsePageParam(undefined)).toBe(1);
+    expect(parsePageParam("")).toBe(1);
+    expect(parsePageParam("0")).toBe(1);
+    expect(parsePageParam("-2")).toBe(1);
+    expect(parsePageParam("abc")).toBe(1);
+    expect(parsePageParam("2.5")).toBe(1);
+    expect(parsePageParam("3")).toBe(3);
+    expect(parsePageParam(["4", "9"])).toBe(4);
   });
 });

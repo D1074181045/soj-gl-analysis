@@ -2,6 +2,7 @@
 
 import { useMemo, useState } from "react";
 import Link from "next/link";
+import { useRouter } from "next/navigation";
 import {
   Bar,
   BarChart,
@@ -11,9 +12,14 @@ import {
   XAxis,
   YAxis,
 } from "recharts";
-import type { PlayerHistoryEntry } from "@/lib/data";
+import type {
+  PlayerDetailPage,
+  PlayerHistoryEntry,
+  PlayerListPage,
+} from "@/lib/data";
 import { totalKillsOf } from "@/lib/types";
-import { fmtAvg, fmtCompact, fmtDate, fmtInt, fmtKda, fmtKills, kdaOf } from "@/lib/format";
+import { fmtAvg, fmtCompact, fmtDate, fmtInt, fmtKda, fmtKills } from "@/lib/format";
+import Pagination, { buildPageHref } from "./Pagination";
 import { ChartTooltip, StatTile } from "./viz";
 
 type MetricKey =
@@ -43,40 +49,20 @@ function metricValue(e: PlayerHistoryEntry, k: MetricKey): number {
 }
 
 export default function PlayerCompare({
-  entries,
+  playerList,
+  detail,
+  search,
+  selected,
 }: {
-  entries: PlayerHistoryEntry[];
+  playerList: PlayerListPage;
+  detail: PlayerDetailPage | null;
+  search: string;
+  selected: string | null;
 }) {
-  const [search, setSearch] = useState("");
-  const [selected, setSelected] = useState<string | null>(null);
+  const router = useRouter();
   const [metric, setMetric] = useState<MetricKey>("kills");
 
-  const byName = useMemo(() => {
-    const map = new Map<string, PlayerHistoryEntry[]>();
-    for (const e of entries) {
-      const list = map.get(e.stats.name) ?? [];
-      list.push(e);
-      map.set(e.stats.name, list);
-    }
-    return map;
-  }, [entries]);
-
-  const nameList = useMemo(() => {
-    const q = search.trim();
-    return [...byName.entries()]
-      .filter(([name]) => !q || name.includes(q))
-      .sort((a, b) => b[1].length - a[1].length || a[0].localeCompare(b[0], "zh-TW"))
-      .slice(0, 60);
-  }, [byName, search]);
-
-  const history = useMemo(
-    () => (selected ? byName.get(selected) ?? [] : []),
-    [selected, byName]
-  );
-  const hasAnySpring = useMemo(
-    () => history.some((e) => e.stats.springConsumed !== null),
-    [history]
-  );
+  const hasAnySpring = detail?.summary.hasAnySpring ?? false;
   const killsLabel = hasAnySpring ? "擊敗/清泉" : "擊敗";
   const metrics = useMemo(
     () =>
@@ -84,32 +70,34 @@ export default function PlayerCompare({
     [killsLabel]
   );
 
-  const chartData = useMemo(
-    () =>
-      history.map((e, i) => ({
-        label: `#${i + 1} vs ${e.opponentName}`,
+  // entries 為由新到舊，圖表反轉為左→右時間順序並標示真實場次序號
+  const chartData = useMemo(() => {
+    if (!detail) return [];
+    const pageStartSeq = detail.total - (detail.page - 1) * detail.pageSize;
+    return detail.entries
+      .map((e, i) => ({
+        label: `#${pageStartSeq - i} vs ${e.opponentName}`,
         value: metricValue(e, metric),
-      })),
-    [history, metric]
-  );
+      }))
+      .reverse();
+  }, [detail, metric]);
 
-  const averages = useMemo(() => {
-    if (history.length === 0) return null;
-    const n = history.length;
-    const s = (k: MetricKey) =>
-      history.reduce((acc, e) => acc + metricValue(e, k), 0);
-    return {
-      matches: n,
-      kills: s("kills") / n,
-      deaths: s("deaths") / n,
-      assists: s("assists") / n,
-      playerDamage: s("playerDamage") / n,
-      healing: s("healing") / n,
-      kda: kdaOf(s("kills"), s("deaths"), s("assists")),
-    };
-  }, [history]);
+  const listPageParam = playerList.page > 1 ? String(playerList.page) : undefined;
+  const detailPageParam =
+    detail && detail.page > 1 ? String(detail.page) : undefined;
 
-  if (entries.length === 0) {
+  const listPaginationParams = {
+    q: search || undefined,
+    player: selected ?? undefined,
+    mp: detailPageParam,
+  };
+  const detailPaginationParams = {
+    q: search || undefined,
+    p: listPageParam,
+    player: detail?.name,
+  };
+
+  if (!playerList.hasAnyData) {
     return (
       <p className="rounded-xl border border-dashed border-baseline p-8 text-center text-sm text-muted">
         尚無資料可比較，請先到
@@ -120,6 +108,25 @@ export default function PlayerCompare({
       </p>
     );
   }
+
+  const handleSearchSubmit = (e: React.FormEvent<HTMLFormElement>) => {
+    e.preventDefault();
+    const formData = new FormData(e.currentTarget);
+    const nextQ = String(formData.get("q") ?? "").trim();
+    router.push(
+      buildPageHref("/players", 1, {
+        pageParam: "p",
+        params: {
+          q: nextQ || undefined,
+          player: selected ?? undefined,
+          mp: detailPageParam,
+        },
+      })
+    );
+  };
+
+  const detailStart = detail ? (detail.page - 1) * detail.pageSize + 1 : 0;
+  const detailEnd = detail ? detailStart + detail.entries.length - 1 : 0;
 
   return (
     <div className="flex flex-col gap-5">
@@ -132,66 +139,137 @@ export default function PlayerCompare({
 
       <div className="flex flex-col gap-5 lg:flex-row">
         <aside className="w-full shrink-0 rounded-xl border border-bdr bg-surface p-4 lg:w-64">
-          <input
-            value={search}
-            onChange={(e) => setSearch(e.target.value)}
-            placeholder="搜尋玩家名字…"
-            className="mb-3 w-full rounded-md border border-bdr bg-page px-3 py-2 text-sm outline-none focus:border-accent"
-          />
-          <div className="flex max-h-96 flex-col gap-0.5 overflow-y-auto">
-            {nameList.map(([name, list]) => (
-              <button
-                key={name}
-                onClick={() => setSelected(name)}
-                className={`flex items-center justify-between rounded-md px-2.5 py-1.5 text-left text-sm cursor-pointer ${
-                  selected === name ? "bg-accent text-white" : "hover:bg-wash"
-                }`}
+          <form onSubmit={handleSearchSubmit} className="mb-3 flex gap-1.5">
+            <input
+              key={search}
+              name="q"
+              defaultValue={search}
+              placeholder="搜尋玩家名字…"
+              className="min-w-0 flex-1 rounded-md border border-bdr bg-page px-3 py-1.5 text-sm outline-none focus:border-accent"
+            />
+            <button
+              type="submit"
+              className="shrink-0 rounded-md border border-bdr bg-page px-2.5 py-1.5 text-xs text-ink2 hover:bg-wash cursor-pointer"
+            >
+              搜尋
+            </button>
+          </form>
+
+          <div className="mb-2 flex items-center justify-between text-xs text-muted tabular-nums">
+            <span>共 {playerList.total} 位玩家</span>
+            {search && (
+              <Link
+                href={buildPageHref("/players", 1, {
+                  pageParam: "p",
+                  params: {
+                    player: selected ?? undefined,
+                    mp: detailPageParam,
+                  },
+                })}
+                className="text-accent hover:underline"
               >
-                <span className="truncate">{name}</span>
-                <span
-                  className={`ml-2 shrink-0 text-xs ${
-                    selected === name ? "text-white/80" : "text-muted"
+                清除搜尋
+              </Link>
+            )}
+          </div>
+
+          <div className="flex flex-col gap-0.5">
+            {playerList.players.map((item) => {
+              const isActive = selected === item.name;
+              return (
+                <Link
+                  key={item.name}
+                  href={buildPageHref("/players", 1, {
+                    pageParam: "mp",
+                    params: {
+                      q: search || undefined,
+                      p: listPageParam,
+                      player: item.name,
+                    },
+                  })}
+                  className={`flex items-center justify-between rounded-md px-2.5 py-1.5 text-left text-sm ${
+                    isActive ? "bg-accent text-white" : "hover:bg-wash"
                   }`}
                 >
-                  {list.length} 場
-                </span>
-              </button>
-            ))}
-            {nameList.length === 0 && (
+                  <span className="truncate">{item.name}</span>
+                  <span
+                    className={`ml-2 shrink-0 text-xs tabular-nums ${
+                      isActive ? "text-white/80" : "text-muted"
+                    }`}
+                  >
+                    {item.matchCount} 場
+                  </span>
+                </Link>
+              );
+            })}
+            {playerList.players.length === 0 && (
               <p className="px-2 py-4 text-center text-xs text-muted">
                 找不到符合的玩家
               </p>
             )}
           </div>
+
+          <Pagination
+            basePath="/players"
+            pageParam="p"
+            page={playerList.page}
+            totalPages={playerList.totalPages}
+            params={listPaginationParams}
+            compact
+            className="mt-3 border-t border-grid pt-3"
+            ariaLabel="玩家清單分頁"
+          />
         </aside>
 
         <div className="min-w-0 flex-1">
-          {!selected || !averages ? (
+          {!selected ? (
             <p className="rounded-xl border border-dashed border-baseline p-10 text-center text-sm text-muted">
               請從左側選擇一位玩家
+            </p>
+          ) : !detail ? (
+            <p className="rounded-xl border border-dashed border-baseline p-10 text-center text-sm text-muted">
+              找不到「{selected}」的場次資料
             </p>
           ) : (
             <div className="flex flex-col gap-5">
               <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-6">
-                <StatTile label="場次" value={averages.matches} />
+                <StatTile label="場次" value={detail.summary.matches} />
                 <StatTile
                   label={hasAnySpring ? "場均擊敗/清泉" : "場均擊敗"}
-                  value={fmtAvg(averages.kills)}
+                  value={fmtAvg(detail.summary.kills)}
                 />
-                <StatTile label="場均重傷" value={fmtAvg(averages.deaths)} />
-                <StatTile label="場均助攻" value={fmtAvg(averages.assists)} />
-                <StatTile label="總 KDA" value={averages.kda.toFixed(1)} />
+                <StatTile
+                  label="場均重傷"
+                  value={fmtAvg(detail.summary.deaths)}
+                />
+                <StatTile
+                  label="場均助攻"
+                  value={fmtAvg(detail.summary.assists)}
+                />
+                <StatTile
+                  label="總 KDA"
+                  value={detail.summary.kda.toFixed(1)}
+                />
                 <StatTile
                   label="場均對玩家傷害"
-                  value={fmtCompact(averages.playerDamage)}
+                  value={fmtCompact(detail.summary.playerDamage)}
                 />
               </div>
 
               <section className="rounded-xl border border-bdr bg-surface p-5">
-                <h2 className="mb-3 font-semibold">
-                  {selected} — 各場次「
-                  {metrics.find((m) => m.key === metric)!.label}」
-                </h2>
+                <div className="mb-3 flex flex-wrap items-baseline justify-between gap-2">
+                  <h2 className="font-semibold">
+                    {detail.name} — 各場次「
+                    {metrics.find((m) => m.key === metric)!.label}」
+                    {detail.totalPages > 1 && `（第 ${detail.page} 頁）`}
+                  </h2>
+                  {detail.totalPages > 1 && (
+                    <span className="text-xs text-muted tabular-nums">
+                      圖表顯示本頁 {detail.entries.length} 場；上方場均與總 KDA 為全部{" "}
+                      {detail.total} 場統計
+                    </span>
+                  )}
+                </div>
                 <div className="mb-4 flex flex-wrap gap-1.5">
                   {metrics.map((m) => (
                     <button
@@ -209,7 +287,11 @@ export default function PlayerCompare({
                 </div>
                 <ResponsiveContainer width="100%" height={280}>
                   <BarChart data={chartData} margin={{ top: 8, right: 8 }}>
-                    <CartesianGrid vertical={false} stroke="var(--grid)" strokeWidth={1} />
+                    <CartesianGrid
+                      vertical={false}
+                      stroke="var(--grid)"
+                      strokeWidth={1}
+                    />
                     <XAxis
                       dataKey="label"
                       tick={{ fill: "var(--muted)", fontSize: 12 }}
@@ -239,7 +321,15 @@ export default function PlayerCompare({
               </section>
 
               <section className="rounded-xl border border-bdr bg-surface p-5">
-                <h2 className="mb-3 font-semibold">各場次明細</h2>
+                <div className="mb-3 flex flex-wrap items-baseline justify-between gap-2">
+                  <h2 className="font-semibold">各場次明細</h2>
+                  {detail.totalPages > 1 && (
+                    <p className="text-xs text-muted tabular-nums">
+                      第 {detail.page} / {detail.totalPages} 頁 · 顯示第{" "}
+                      {detailStart}–{detailEnd} 筆（共 {detail.total} 筆，由新到舊）
+                    </p>
+                  )}
+                </div>
                 <div className="overflow-x-auto">
                   <table className="w-full text-sm">
                     <thead>
@@ -247,18 +337,27 @@ export default function PlayerCompare({
                         <th className="py-2 pr-3 font-normal">場次</th>
                         <th className="py-2 pr-3 font-normal">陣營</th>
                         <th className="py-2 pr-3 font-normal">職業</th>
-                        <th className="py-2 pr-3 text-right font-normal">{killsLabel}</th>
+                        <th className="py-2 pr-3 text-right font-normal">
+                          {killsLabel}
+                        </th>
                         <th className="py-2 pr-3 text-right font-normal">重傷</th>
                         <th className="py-2 pr-3 text-right font-normal">助攻</th>
                         <th className="py-2 pr-3 text-right font-normal">KDA</th>
-                        <th className="py-2 pr-3 text-right font-normal">對玩家傷害</th>
-                        <th className="py-2 pr-3 text-right font-normal">治療值</th>
+                        <th className="py-2 pr-3 text-right font-normal">
+                          對玩家傷害
+                        </th>
+                        <th className="py-2 pr-3 text-right font-normal">
+                          治療值
+                        </th>
                         <th className="py-2 text-right font-normal">承受傷害</th>
                       </tr>
                     </thead>
                     <tbody className="tabular-nums">
-                      {history.map((e) => (
-                        <tr key={`${e.matchId}-${e.stats.id}`} className="border-b border-grid">
+                      {detail.entries.map((e) => (
+                        <tr
+                          key={`${e.matchId}-${e.stats.id}`}
+                          className="border-b border-grid"
+                        >
                           <td className="py-2 pr-3">
                             <Link
                               href={`/match/${e.matchId}`}
@@ -293,8 +392,12 @@ export default function PlayerCompare({
                           >
                             {fmtKills(e.stats.kills, e.stats.springConsumed)}
                           </td>
-                          <td className="py-2 pr-3 text-right">{fmtInt(e.stats.deaths)}</td>
-                          <td className="py-2 pr-3 text-right">{fmtInt(e.stats.assists)}</td>
+                          <td className="py-2 pr-3 text-right">
+                            {fmtInt(e.stats.deaths)}
+                          </td>
+                          <td className="py-2 pr-3 text-right">
+                            {fmtInt(e.stats.assists)}
+                          </td>
                           <td className="py-2 pr-3 text-right">
                             {fmtKda(
                               e.stats.kills,
@@ -326,6 +429,14 @@ export default function PlayerCompare({
                     </tbody>
                   </table>
                 </div>
+                <Pagination
+                  basePath="/players"
+                  pageParam="mp"
+                  page={detail.page}
+                  totalPages={detail.totalPages}
+                  params={detailPaginationParams}
+                  ariaLabel="場次明細分頁"
+                />
               </section>
             </div>
           )}

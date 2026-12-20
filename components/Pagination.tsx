@@ -31,34 +31,119 @@ export function getPageItems(current: number, total: number): PageItem[] {
   return items;
 }
 
+export function firstQueryValue(
+  raw: string | string[] | undefined
+): string | undefined {
+  return Array.isArray(raw) ? raw[0] : raw;
+}
+
+export function parsePageParam(raw: string | string[] | undefined): number {
+  const value = firstQueryValue(raw);
+  if (!value || !/^\d+$/.test(value)) return 1;
+  const n = Number(value);
+  return n >= 1 ? n : 1;
+}
+
+export function buildPageHref(
+  basePath: string,
+  page: number,
+  options?: {
+    pageParam?: string;
+    params?: Record<string, string | undefined>;
+  }
+): string {
+  const pageParam = options?.pageParam ?? "page";
+  const sp = new URLSearchParams();
+  if (options?.params) {
+    for (const [k, v] of Object.entries(options.params)) {
+      if (k !== pageParam && v !== undefined && v !== "") {
+        sp.set(k, v);
+      }
+    }
+  }
+  if (page > 1) sp.set(pageParam, String(page));
+  const qs = sp.toString();
+  return qs ? `${basePath}?${qs}` : basePath;
+}
+
 export function dashboardPageHref(basePath: string, page: number): string {
-  return page <= 1 ? basePath : `${basePath}?page=${page}`;
+  return buildPageHref(basePath, page);
 }
 
 export default function Pagination({
   basePath,
   page,
   totalPages,
+  pageParam = "page",
+  params,
+  compact = false,
+  className = "mt-5",
+  ariaLabel = "分頁導覽",
 }: {
   basePath: string;
   page: number;
   totalPages: number;
+  pageParam?: string;
+  params?: Record<string, string | undefined>;
+  compact?: boolean;
+  className?: string;
+  ariaLabel?: string;
 }) {
   if (totalPages <= 1) return null;
 
-  const items = getPageItems(page, totalPages);
+  const hrefFor = (target: number) =>
+    buildPageHref(basePath, target, { pageParam, params });
+
   const linkClass =
     "inline-flex h-9 min-w-9 items-center justify-center rounded-md border border-bdr bg-surface px-3 text-ink2 hover:bg-wash";
   const disabledClass =
     "inline-flex h-9 items-center justify-center rounded-md border border-bdr px-3 text-muted opacity-60";
 
+  if (compact) {
+    const compactBtn =
+      "inline-flex h-8 items-center justify-center rounded-md border border-bdr bg-surface px-2.5 text-xs text-ink2 hover:bg-wash";
+    const compactDisabled =
+      "inline-flex h-8 items-center justify-center rounded-md border border-bdr px-2.5 text-xs text-muted opacity-60";
+
+    return (
+      <nav
+        aria-label={ariaLabel}
+        className={`flex items-center justify-between gap-2 text-xs tabular-nums ${className}`}
+      >
+        {page > 1 ? (
+          <Link href={hrefFor(page - 1)} className={compactBtn}>
+            上一頁
+          </Link>
+        ) : (
+          <span aria-disabled="true" className={compactDisabled}>
+            上一頁
+          </span>
+        )}
+        <span className="text-muted">
+          {page} / {totalPages}
+        </span>
+        {page < totalPages ? (
+          <Link href={hrefFor(page + 1)} className={compactBtn}>
+            下一頁
+          </Link>
+        ) : (
+          <span aria-disabled="true" className={compactDisabled}>
+            下一頁
+          </span>
+        )}
+      </nav>
+    );
+  }
+
+  const items = getPageItems(page, totalPages);
+
   return (
     <nav
-      aria-label="分頁導覽"
-      className="mt-5 flex flex-wrap items-center justify-center gap-1.5 text-sm tabular-nums"
+      aria-label={ariaLabel}
+      className={`flex flex-wrap items-center justify-center gap-1.5 text-sm tabular-nums ${className}`}
     >
       {page > 1 ? (
-        <Link href={dashboardPageHref(basePath, page - 1)} className={linkClass}>
+        <Link href={hrefFor(page - 1)} className={linkClass}>
           上一頁
         </Link>
       ) : (
@@ -85,18 +170,14 @@ export default function Pagination({
             {item}
           </span>
         ) : (
-          <Link
-            key={item}
-            href={dashboardPageHref(basePath, item)}
-            className={linkClass}
-          >
+          <Link key={item} href={hrefFor(item)} className={linkClass}>
             {item}
           </Link>
         )
       )}
 
       {page < totalPages ? (
-        <Link href={dashboardPageHref(basePath, page + 1)} className={linkClass}>
+        <Link href={hrefFor(page + 1)} className={linkClass}>
           下一頁
         </Link>
       ) : (

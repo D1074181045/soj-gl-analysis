@@ -1,4 +1,7 @@
+import { sql } from "kysely";
 import db, { ready, toIso } from "./db";
+import { kdaOf } from "./format";
+import { UNASSIGNED_LABEL } from "./types";
 import type {
   MatchDetail,
   MatchSummary,
@@ -243,6 +246,441 @@ export async function getAllyRoster(userId: number): Promise<RosterEntry[]> {
     });
   }
   return [...map.values()];
+}
+
+// 跳脫 LIKE 萬用字元（搭配 ESCAPE '!'），三方言 SQLite／MySQL／PG 行為一致
+function likePattern(raw: string): string {
+  return `%${raw.toLowerCase().replace(/[!%_]/g, "!$&")}%`;
+}
+
+export interface PlayerListItem {
+  name: string;
+  matchCount: number;
+}
+
+export interface PlayerListPage {
+  players: PlayerListItem[];
+  total: number;
+  hasAnyData: boolean;
+  page: number;
+  pageSize: number;
+  totalPages: number;
+}
+
+// 玩家列表分頁（供 /players 左側清單，不一次載入所有歷史明細）
+export async function getPlayerNamesPage(
+  userId: number,
+  options: { search?: string; page?: number; pageSize?: number } = {}
+): Promise<PlayerListPage> {
+  await ready();
+  const q = options.search?.trim() ?? "";
+  const safeSize = Math.max(1, Math.trunc(options.pageSize ?? 10));
+
+  const filtered = () => {
+    let qb = db
+      .selectFrom("players as p")
+      .innerJoin("matches as m", "m.id", "p.match_id")
+      .where("m.user_id", "=", userId);
+    if (q) {
+      const pattern = likePattern(q);
+      qb = qb.where(
+        (eb) => sql<boolean>`lower(${eb.ref("p.name")}) like ${pattern} escape '!'`
+      );
+    }
+    return qb;
+  };
+
+  const countRow = await filtered()
+    .select((eb) => eb.fn.count("p.name").distinct().as("total"))
+    .executeTakeFirst();
+  const total = Number(countRow?.total ?? 0);
+
+  let hasAnyData = total > 0;
+  if (!hasAnyData && q) {
+    const anyRow = await db
+      .selectFrom("players as p")
+      .innerJoin("matches as m", "m.id", "p.match_id")
+      .select("p.id")
+      .where("m.user_id", "=", userId)
+      .limit(1)
+      .executeTakeFirst();
+    hasAnyData = Boolean(anyRow);
+  }
+
+  const totalPages = Math.max(1, Math.ceil(total / safeSize));
+  const currentPage = Math.min(
+    Math.max(1, Math.trunc(options.page ?? 1) || 1),
+    totalPages
+  );
+
+  if (total === 0) {
+    return {
+      players: [],
+      total: 0,
+      hasAnyData,
+      page: 1,
+      pageSize: safeSize,
+      totalPages: 1,
+    };
+  }
+
+  const rows = await filtered()
+    .select(["p.name"])
+    .select((eb) => eb.fn.countAll().as("match_count"))
+    .groupBy("p.name")
+    .orderBy(sql`count(*)`, "desc")
+    .orderBy("p.name", "asc")
+    .limit(safeSize)
+    .offset((currentPage - 1) * safeSize)
+    .execute();
+
+  return {
+    players: rows.map((r) => ({
+      name: r.name,
+      matchCount: Number(r.match_count),
+    })),
+    total,
+    hasAnyData,
+    page: currentPage,
+    pageSize: safeSize,
+    totalPages,
+  };
+}
+
+export interface PlayerSummary {
+  matches: number;
+  kills: number; // 場均（已含清泉）
+  deaths: number; // 場均
+  assists: number; // 場均
+  playerDamage: number; // 場均
+  healing: number; // 場均
+  kda: number; // 總 KDA = (總擊敗 + 總清泉 + 總助攻) / max(總重傷, 1)
+  hasAnySpring: boolean;
+}
+
+export interface PlayerDetailPage {
+  name: string;
+  summary: PlayerSummary;
+  entries: PlayerHistoryEntry[];
+  total: number;
+  page: number;
+  pageSize: number;
+  totalPages: number;
+}
+
+// 單一玩家跨場統計（SQL 聚合全部場次）與當頁明細（由新到舊）
+export async function getPlayerDetailPage(
+  userId: number,
+  playerName: string,
+  options: { page?: number; pageSize?: number } = {}
+): Promise<PlayerDetailPage | null> {
+  await ready();
+  const safeSize = Math.max(1, Math.trunc(options.pageSize ?? 10));
+
+  const agg = await db
+    .selectFrom("players as p")
+    .innerJoin("matches as m", "m.id", "p.match_id")
+    .select((eb) => [
+      eb.fn.countAll().as("matches"),
+      eb.fn.sum("p.kills").as("kills_sum"),
+      eb.fn.sum("p.spring_consumed").as("spring_sum"),
+      eb.fn.count("p.spring_consumed").as("spring_count"),
+      eb.fn.sum("p.deaths").as("deaths_sum"),
+      eb.fn.sum("p.assists").as("assists_sum"),
+      eb.fn.sum("p.player_damage").as("damage_sum"),
+      eb.fn.sum("p.healing").as("healing_sum"),
+    ])
+    .where("m.user_id", "=", userId)
+    .where("p.name", "=", playerName)
+    .executeTakeFirst();
+
+  // sum/count/bigint 在 PostgreSQL 可能回傳字串，統一轉數字
+  const total = Number(agg?.matches ?? 0);
+  if (total === 0) return null;
+
+  const killsSum = Number(agg?.kills_sum ?? 0);
+  const springSum = Number(agg?.spring_sum ?? 0);
+  const springCount = Number(agg?.spring_count ?? 0);
+  const deathsSum = Number(agg?.deaths_sum ?? 0);
+  const assistsSum = Number(agg?.assists_sum ?? 0);
+  const damageSum = Number(agg?.damage_sum ?? 0);
+  const healingSum = Number(agg?.healing_sum ?? 0);
+
+  const totalPages = Math.max(1, Math.ceil(total / safeSize));
+  const currentPage = Math.min(
+    Math.max(1, Math.trunc(options.page ?? 1) || 1),
+    totalPages
+  );
+
+  const rows = await db
+    .selectFrom("players as p")
+    .innerJoin("matches as m", "m.id", "p.match_id")
+    .selectAll("p")
+    .select([
+      "m.public_id as match_public_id",
+      "m.title",
+      "m.created_at",
+      "m.ally_name",
+      "m.enemy_name",
+    ])
+    .where("m.user_id", "=", userId)
+    .where("p.name", "=", playerName)
+    .orderBy("m.created_at", "desc")
+    .orderBy("m.id", "desc")
+    .orderBy("p.id", "desc")
+    .limit(safeSize)
+    .offset((currentPage - 1) * safeSize)
+    .execute();
+
+  return {
+    name: playerName,
+    summary: {
+      matches: total,
+      kills: (killsSum + springSum) / total,
+      deaths: deathsSum / total,
+      assists: assistsSum / total,
+      playerDamage: damageSum / total,
+      healing: healingSum / total,
+      kda: kdaOf(killsSum, deathsSum, assistsSum, springSum),
+      hasAnySpring: springCount > 0,
+    },
+    entries: rows.map((r) => ({
+      matchId: r.match_public_id,
+      matchTitle: r.title,
+      createdAt: toIso(r.created_at),
+      side: r.side,
+      guildName: r.side === 0 ? r.ally_name : r.enemy_name,
+      opponentName: r.side === 0 ? r.enemy_name : r.ally_name,
+      stats: toPlayer(r),
+    })),
+    total,
+    page: currentPage,
+    pageSize: safeSize,
+    totalPages,
+  };
+}
+
+export type RosterSortKey = "name" | "cls" | "matchCount";
+
+export interface AllyRosterPage {
+  entries: RosterEntry[];
+  assignments: TeamMap; // 當頁玩家的統一配置
+  totalFiltered: number;
+  totalRoster: number;
+  page: number;
+  pageSize: number;
+  totalPages: number;
+  classes: string[];
+  teamCounts: Record<string, number>;
+  subCounts: Record<string, number>;
+}
+
+// 我方名單後端篩選、排序與分頁（職業取最近一場；統計人數涵蓋全部我方名單）
+export async function getAllyRosterPage(
+  userId: number,
+  options: {
+    teamNames: string[];
+    subRoleNames: string[];
+    teamFilter?: string | null; // null＝全部、UNASSIGNED_LABEL＝未分團、其他＝主團名稱
+    clsFilter?: string;
+    search?: string;
+    sortKey?: RosterSortKey;
+    sortDesc?: boolean;
+    page?: number;
+    pageSize?: number;
+  }
+): Promise<AllyRosterPage> {
+  await ready();
+  const safeSize = Math.max(1, Math.trunc(options.pageSize ?? 10));
+  const q = options.search?.trim() ?? "";
+  const clsFilter = options.clsFilter?.trim() ?? "";
+  const sortKey: RosterSortKey = options.sortKey ?? "cls";
+  const dir = options.sortDesc ? "desc" : "asc";
+
+  const withAllyRoster = () =>
+    db
+      .with("ally_rows", (qb) =>
+        qb
+          .selectFrom("players as p")
+          .innerJoin("matches as m", "m.id", "p.match_id")
+          .select([
+            "p.name",
+            "p.cls",
+            "m.created_at",
+            "m.id as match_id",
+            "p.id as player_id",
+          ])
+          .where("m.user_id", "=", userId)
+          .where("p.side", "=", 0)
+      )
+      .with("ally_counts", (qb) =>
+        qb
+          .selectFrom("ally_rows")
+          .select(["name"])
+          .select((eb) => eb.fn.countAll().as("match_count"))
+          .groupBy("name")
+      )
+      .with("ally_latest", (qb) =>
+        qb
+          .selectFrom("ally_rows")
+          .select([
+            "name",
+            "cls",
+            sql<number>`row_number() over (partition by name order by created_at desc, match_id desc, player_id desc)`.as(
+              "rn"
+            ),
+          ])
+      );
+
+  const baseFiltered = () => {
+    let qb = withAllyRoster()
+      .selectFrom("ally_latest as l")
+      .innerJoin("ally_counts as c", "c.name", "l.name")
+      .leftJoin("team_assignments as ta", (join) =>
+        join.onRef("ta.player_name", "=", "l.name").on("ta.user_id", "=", userId)
+      )
+      .where("l.rn", "=", 1);
+
+    if (options.teamFilter === UNASSIGNED_LABEL) {
+      if (options.teamNames.length > 0) {
+        qb = qb.where((eb) =>
+          eb.or([
+            eb("ta.main_team", "is", null),
+            eb("ta.main_team", "not in", options.teamNames),
+          ])
+        );
+      }
+    } else if (options.teamFilter) {
+      qb = qb.where("ta.main_team", "=", options.teamFilter);
+    }
+
+    if (clsFilter) {
+      qb = qb.where("l.cls", "=", clsFilter);
+    }
+
+    if (q) {
+      const pattern = likePattern(q);
+      qb = qb.where(
+        (eb) => sql<boolean>`lower(${eb.ref("l.name")}) like ${pattern} escape '!'`
+      );
+    }
+    return qb;
+  };
+
+  const [classRows, aggCountRows, filteredCountRow] = await Promise.all([
+    withAllyRoster()
+      .selectFrom("ally_latest as l")
+      .select("l.cls")
+      .distinct()
+      .where("l.rn", "=", 1)
+      .orderBy("l.cls", "asc")
+      .execute(),
+    withAllyRoster()
+      .selectFrom("ally_latest as l")
+      .leftJoin("team_assignments as ta", (join) =>
+        join.onRef("ta.player_name", "=", "l.name").on("ta.user_id", "=", userId)
+      )
+      .select(["ta.main_team", "ta.sub_role"])
+      .select((eb) => eb.fn.countAll().as("cnt"))
+      .where("l.rn", "=", 1)
+      .groupBy(["ta.main_team", "ta.sub_role"])
+      .execute(),
+    baseFiltered()
+      .select((eb) => eb.fn.countAll().as("total"))
+      .executeTakeFirst(),
+  ]);
+
+  const teamCounts: Record<string, number> = {};
+  for (const name of options.teamNames) teamCounts[name] = 0;
+  teamCounts[UNASSIGNED_LABEL] = 0;
+
+  const subCounts: Record<string, number> = {};
+  for (const name of options.subRoleNames) subCounts[name] = 0;
+
+  let totalRoster = 0;
+  for (const r of aggCountRows) {
+    const cnt = Number(r.cnt);
+    totalRoster += cnt;
+    if (r.main_team && r.main_team in teamCounts) {
+      teamCounts[r.main_team] += cnt;
+    } else {
+      teamCounts[UNASSIGNED_LABEL] += cnt;
+    }
+    if (r.sub_role && r.sub_role in subCounts) {
+      subCounts[r.sub_role] += cnt;
+    }
+  }
+
+  const totalFiltered = Number(filteredCountRow?.total ?? 0);
+  const totalPages = Math.max(1, Math.ceil(totalFiltered / safeSize));
+  const currentPage = Math.min(
+    Math.max(1, Math.trunc(options.page ?? 1) || 1),
+    totalPages
+  );
+
+  if (totalFiltered === 0) {
+    return {
+      entries: [],
+      assignments: {},
+      totalFiltered: 0,
+      totalRoster,
+      page: 1,
+      pageSize: safeSize,
+      totalPages: 1,
+      classes: classRows.map((r) => r.cls),
+      teamCounts,
+      subCounts,
+    };
+  }
+
+  let dataQuery = baseFiltered().select([
+    "l.name",
+    "l.cls",
+    "c.match_count",
+    "ta.main_team",
+    "ta.sub_role",
+  ]);
+  if (sortKey === "name") {
+    dataQuery = dataQuery.orderBy("l.name", dir);
+  } else if (sortKey === "matchCount") {
+    dataQuery = dataQuery.orderBy("c.match_count", dir).orderBy("l.name", "asc");
+  } else {
+    dataQuery = dataQuery.orderBy("l.cls", dir).orderBy("l.name", "asc");
+  }
+
+  const rows = await dataQuery
+    .limit(safeSize)
+    .offset((currentPage - 1) * safeSize)
+    .execute();
+
+  const entries: RosterEntry[] = [];
+  const assignments: TeamMap = {};
+  for (const r of rows) {
+    entries.push({
+      name: r.name,
+      cls: r.cls,
+      matchCount: Number(r.match_count),
+    });
+    if (r.main_team && r.main_team in teamCounts) {
+      assignments[r.name] = {
+        mainTeam: r.main_team,
+        subRole: r.sub_role && r.sub_role in subCounts ? r.sub_role : null,
+      };
+    }
+  }
+
+  return {
+    entries,
+    assignments,
+    totalFiltered,
+    totalRoster,
+    page: currentPage,
+    pageSize: safeSize,
+    totalPages,
+    classes: classRows.map((r) => r.cls),
+    teamCounts,
+    subCounts,
+  };
 }
 
 export async function getTeamAssignments(userId: number): Promise<TeamMap> {

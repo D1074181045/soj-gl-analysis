@@ -1,8 +1,10 @@
 "use client";
 
-import { useMemo, useRef, useState, useTransition } from "react";
+import { useOptimistic, useRef, useState, useTransition } from "react";
 import Link from "next/link";
-import type { RosterEntry, TeamMap, UserSubRole, UserTeam } from "@/lib/types";
+import { useRouter } from "next/navigation";
+import type { AllyRosterPage, RosterSortKey } from "@/lib/data";
+import type { TeamMap, UserSubRole, UserTeam } from "@/lib/types";
 import { UNASSIGNED_LABEL } from "@/lib/types";
 import {
   addSubRoleAction,
@@ -15,10 +17,7 @@ import {
   setTeamAssignmentAction,
 } from "@/lib/actions";
 import Dropdown from "./Dropdown";
-import { sortBy, useSortable } from "./sortable";
-
-// 篩選：null＝全部、""＝未分團、其他＝主團名稱
-type Filter = string | null;
+import Pagination, { buildPageHref } from "./Pagination";
 
 interface NamedItem {
   id: number;
@@ -29,93 +28,114 @@ interface ListResult {
   items?: NamedItem[];
 }
 
-export default function TeamConfig({
-  roster,
-  initialAssignments,
-  initialTeams,
-  initialSubRoles,
+function defaultDescFor(key: RosterSortKey): boolean {
+  return key === "matchCount";
+}
+
+function buildTeamsParams({
+  team,
+  cls,
+  q,
+  sort,
+  desc,
 }: {
-  roster: RosterEntry[];
-  initialAssignments: TeamMap;
-  initialTeams: UserTeam[];
-  initialSubRoles: UserSubRole[];
+  team: string | null;
+  cls: string;
+  q: string;
+  sort: RosterSortKey;
+  desc: boolean;
+}): Record<string, string | undefined> {
+  const isDefaultSort = sort === "cls" && !desc;
+  return {
+    team: team ?? undefined,
+    cls: cls || undefined,
+    q: q || undefined,
+    sort: isDefaultSort ? undefined : sort,
+    dir: isDefaultSort ? undefined : desc ? "desc" : "asc",
+  };
+}
+
+export default function TeamConfig({
+  rosterPage,
+  teams,
+  subRoles,
+  teamFilter,
+  clsFilter,
+  search,
+  sortKey,
+  sortDesc,
+}: {
+  rosterPage: AllyRosterPage;
+  teams: UserTeam[];
+  subRoles: UserSubRole[];
+  teamFilter: string | null;
+  clsFilter: string;
+  search: string;
+  sortKey: RosterSortKey;
+  sortDesc: boolean;
 }) {
-  // 樂觀更新：先改本地狀態，背景送 server action
-  const [assignments, setAssignments] = useState<TeamMap>(initialAssignments);
-  const [userTeams, setUserTeams] = useState<UserTeam[]>(initialTeams);
-  const [userSubRoles, setUserSubRoles] = useState<UserSubRole[]>(initialSubRoles);
-  const [filter, setFilter] = useState<Filter>(null);
-  const [clsFilter, setClsFilter] = useState("");
-  const [search, setSearch] = useState("");
+  const router = useRouter();
   const [error, setError] = useState<string | null>(null);
   const [isPending, startTransition] = useTransition();
 
-  const teamNames = useMemo(() => userTeams.map((t) => t.name), [userTeams]);
-  const subRoleNames = useMemo(() => userSubRoles.map((s) => s.name), [userSubRoles]);
-
-  const classes = useMemo(
-    () => [...new Set(roster.map((r) => r.cls))].sort(),
-    [roster]
-  );
-
-  const sort = useSortable("cls", false);
-  const sorted = useMemo(
-    () =>
-      sortBy(
-        roster,
-        (r) =>
-          sort.key === "name"
-            ? r.name
-            : sort.key === "matchCount"
-              ? r.matchCount
-              : r.cls,
-        sort.desc,
-        (a, b) => a.name.localeCompare(b.name, "zh-TW")
-      ),
-    [roster, sort.key, sort.desc]
-  );
-
-  const counts = useMemo(() => {
-    const c: Record<string, number> = {};
-    for (const n of teamNames) c[n] = 0;
-    c[UNASSIGNED_LABEL] = 0;
-    for (const r of roster) {
-      const a = assignments[r.name];
-      if (a && a.mainTeam in c) c[a.mainTeam] += 1;
-      else c[UNASSIGNED_LABEL] += 1;
+  const [assignments, applyOptimistic] = useOptimistic<
+    TeamMap,
+    { name: string; value: TeamMap[string] | null }
+  >(rosterPage.assignments, (state, action) => {
+    if (action.value === null) {
+      const next = { ...state };
+      delete next[action.name];
+      return next;
     }
-    return c;
-  }, [roster, assignments, teamNames]);
+    return { ...state, [action.name]: action.value };
+  });
 
-  const subCounts = useMemo(() => {
-    const c: Record<string, number> = {};
-    for (const n of subRoleNames) c[n] = 0;
-    for (const r of roster) {
-      const s = assignments[r.name]?.subRole;
-      if (s && s in c) c[s] += 1;
-    }
-    return c;
-  }, [roster, assignments, subRoleNames]);
+  const teamNames = teams.map((t) => t.name);
+  const subRoleNames = subRoles.map((s) => s.name);
+  const counts = rosterPage.teamCounts;
+  const subCounts = rosterPage.subCounts;
 
-  const visible = useMemo(() => {
-    return sorted.filter((r) => {
-      const a = assignments[r.name];
-      if (filter === "" && a) return false;
-      if (filter !== null && filter !== "" && a?.mainTeam !== filter) return false;
-      if (clsFilter && r.cls !== clsFilter) return false;
-      if (search.trim() && !r.name.includes(search.trim())) return false;
-      return true;
+  const baseParams = buildTeamsParams({
+    team: teamFilter,
+    cls: clsFilter,
+    q: search,
+    sort: sortKey,
+    desc: sortDesc,
+  });
+
+  const hrefWith = (
+    overrides: Partial<{
+      team: string | null;
+      cls: string;
+      q: string;
+      sort: RosterSortKey;
+      desc: boolean;
+    }>,
+    page = 1
+  ) =>
+    buildPageHref("/teams", page, {
+      params: buildTeamsParams({
+        team: overrides.team !== undefined ? overrides.team : teamFilter,
+        cls: overrides.cls !== undefined ? overrides.cls : clsFilter,
+        q: overrides.q !== undefined ? overrides.q : search,
+        sort: overrides.sort !== undefined ? overrides.sort : sortKey,
+        desc: overrides.desc !== undefined ? overrides.desc : sortDesc,
+      }),
     });
-  }, [sorted, assignments, filter, clsFilter, search]);
 
-  // ===== 玩家分團 =====
+  const sortHref = (key: RosterSortKey) => {
+    const nextDesc = sortKey === key ? !sortDesc : defaultDescFor(key);
+    return hrefWith({ sort: key, desc: nextDesc }, 1);
+  };
+
+  // ===== 玩家分團（樂觀更新＋Server Action 重新驗證後端資料）=====
   const setMain = (name: string, mainTeam: string) => {
     const prev = assignments[name];
     if (prev?.mainTeam === mainTeam) return; // 主團必選，不允許點擊取消
     const subRole = prev?.subRole ?? null;
-    setAssignments((m) => ({ ...m, [name]: { mainTeam, subRole } }));
     setError(null);
     startTransition(async () => {
+      applyOptimistic({ name, value: { mainTeam, subRole } });
       const res = await setTeamAssignmentAction(name, mainTeam, subRole);
       if (res.error) setError(res.error);
     });
@@ -125,9 +145,9 @@ export default function TeamConfig({
     const prev = assignments[name];
     if (!prev) return; // 副職需先有主團
     const next = prev.subRole === subRole ? null : subRole; // 再點一次取消
-    setAssignments((m) => ({ ...m, [name]: { ...prev, subRole: next } }));
     setError(null);
     startTransition(async () => {
+      applyOptimistic({ name, value: { ...prev, subRole: next } });
       const res = await setTeamAssignmentAction(name, prev.mainTeam, next);
       if (res.error) setError(res.error);
     });
@@ -135,21 +155,31 @@ export default function TeamConfig({
 
   const clear = (name: string) => {
     if (!assignments[name]) return;
-    setAssignments((m) => {
-      const next = { ...m };
-      delete next[name];
-      return next;
-    });
+    setError(null);
     startTransition(async () => {
+      applyOptimistic({ name, value: null });
       await clearTeamAssignmentAction(name);
     });
   };
 
-  const filterChips: [Filter, string][] = [
-    [null, `全部（${roster.length}）`],
-    ["", `${UNASSIGNED_LABEL}（${counts[UNASSIGNED_LABEL]}）`],
-    ...teamNames.map((n): [Filter, string] => [n, `${n}（${counts[n]}）`]),
+  const handleSearchSubmit = (e: React.FormEvent<HTMLFormElement>) => {
+    e.preventDefault();
+    const formData = new FormData(e.currentTarget);
+    const nextQ = String(formData.get("q") ?? "").trim();
+    router.push(hrefWith({ q: nextQ }, 1));
+  };
+
+  const filterChips: [string | null, string][] = [
+    [null, `全部（${rosterPage.totalRoster}）`],
+    [UNASSIGNED_LABEL, `${UNASSIGNED_LABEL}（${counts[UNASSIGNED_LABEL] ?? 0}）`],
+    ...teamNames.map((n): [string, string] => [n, `${n}（${counts[n] ?? 0}）`]),
   ];
+
+  const start =
+    rosterPage.totalFiltered === 0
+      ? 0
+      : (rosterPage.page - 1) * rosterPage.pageSize + 1;
+  const end = start + rosterPage.entries.length - 1;
 
   return (
     <div className="flex flex-col gap-5">
@@ -165,7 +195,7 @@ export default function TeamConfig({
           title="主團管理"
           hint="點名稱可改名，改名會同步更新所有已分配的玩家"
           placeholder="新主團名稱"
-          items={userTeams}
+          items={teams}
           counts={counts}
           add={async (n) => {
             const r = await addTeamAction(n);
@@ -188,34 +218,22 @@ export default function TeamConfig({
                 : "")
             );
           }}
-          onItems={(items) => setUserTeams(items)}
           onRenamed={(oldName, newName) => {
-            setAssignments((m) =>
-              Object.fromEntries(
-                Object.entries(m).map(([k, a]) => [
-                  k,
-                  a.mainTeam === oldName ? { ...a, mainTeam: newName } : a,
-                ])
-              )
-            );
-            if (filter === oldName) setFilter(newName);
+            if (teamFilter === oldName) {
+              router.replace(hrefWith({ team: newName }, 1));
+            }
           }}
           onDeleted={(name) => {
-            setAssignments((m) => {
-              const next = { ...m };
-              for (const [k, a] of Object.entries(next)) {
-                if (a.mainTeam === name) delete next[k];
-              }
-              return next;
-            });
-            if (filter === name) setFilter(null);
+            if (teamFilter === name) {
+              router.replace(hrefWith({ team: null }, 1));
+            }
           }}
         />
         <NameListEditor
           title="副職管理"
           hint="副職為選填，刪除後引用它的玩家改為無副職"
           placeholder="新副職名稱"
-          items={userSubRoles}
+          items={subRoles}
           counts={subCounts}
           add={async (n) => {
             const r = await addSubRoleAction(n);
@@ -236,31 +254,10 @@ export default function TeamConfig({
               (n > 0 ? `\n引用此副職的 ${n} 位玩家將改為無副職（主團不變）。` : "")
             );
           }}
-          onItems={(items) => setUserSubRoles(items)}
-          onRenamed={(oldName, newName) => {
-            setAssignments((m) =>
-              Object.fromEntries(
-                Object.entries(m).map(([k, a]) => [
-                  k,
-                  a.subRole === oldName ? { ...a, subRole: newName } : a,
-                ])
-              )
-            );
-          }}
-          onDeleted={(name) => {
-            setAssignments((m) =>
-              Object.fromEntries(
-                Object.entries(m).map(([k, a]) => [
-                  k,
-                  a.subRole === name ? { ...a, subRole: null } : a,
-                ])
-              )
-            );
-          }}
         />
       </div>
 
-      {roster.length === 0 ? (
+      {rosterPage.totalRoster === 0 ? (
         <p className="rounded-xl border border-dashed border-baseline p-8 text-center text-sm text-muted">
           尚無我方玩家名單，請先到
           <Link href="/dashboard" className="mx-1 text-accent hover:underline">
@@ -271,36 +268,60 @@ export default function TeamConfig({
       ) : (
         <>
           <div className="flex flex-wrap items-center gap-2 text-sm">
-            {filterChips.map(([key, label], i) => (
-              <button
-                key={i}
-                onClick={() => setFilter(key)}
-                className={`rounded-full px-3 py-1 text-xs cursor-pointer ${
-                  filter === key
+            {filterChips.map(([key, label]) => (
+              <Link
+                key={key ?? "__all__"}
+                href={hrefWith({ team: key }, 1)}
+                className={`rounded-full px-3 py-1 text-xs ${
+                  teamFilter === key
                     ? "bg-accent text-white"
                     : "border border-bdr text-ink2 hover:bg-wash"
                 }`}
               >
                 {label}
-              </button>
+              </Link>
             ))}
             <Dropdown
               value={clsFilter}
-              onChange={setClsFilter}
+              onChange={(next) => router.push(hrefWith({ cls: next }, 1))}
               className="w-32"
               options={[
                 { value: "", label: "全部職業" },
-                ...classes.map((c) => ({ value: c, label: c })),
+                ...rosterPage.classes.map((c) => ({ value: c, label: c })),
               ]}
             />
-            <input
-              value={search}
-              onChange={(e) => setSearch(e.target.value)}
-              placeholder="搜尋玩家名字…"
-              className="w-40 rounded-md border border-bdr bg-surface px-3 py-1.5 text-sm outline-none focus:border-accent"
-            />
-            <span className="ml-auto text-xs text-muted">
-              {isPending ? "儲存中…" : "變更會即時儲存"}
+            <form
+              onSubmit={handleSearchSubmit}
+              className="inline-flex items-center gap-1.5"
+            >
+              <input
+                key={search}
+                name="q"
+                defaultValue={search}
+                placeholder="搜尋玩家名字…"
+                className="w-40 rounded-md border border-bdr bg-surface px-3 py-1.5 text-sm outline-none focus:border-accent"
+              />
+              <button
+                type="submit"
+                className="rounded-md border border-bdr bg-surface px-2.5 py-1.5 text-xs text-ink2 hover:bg-wash cursor-pointer"
+              >
+                搜尋
+              </button>
+              {search && (
+                <Link
+                  href={hrefWith({ q: "" }, 1)}
+                  className="text-xs text-accent hover:underline"
+                >
+                  清除
+                </Link>
+              )}
+            </form>
+            <span className="ml-auto text-xs text-muted tabular-nums">
+              {isPending
+                ? "儲存中…"
+                : rosterPage.totalPages > 1
+                  ? `第 ${rosterPage.page} / ${rosterPage.totalPages} 頁 · 顯示第 ${start}–${end} 筆（共 ${rosterPage.totalFiltered} 筆）`
+                  : "變更會即時儲存"}
             </span>
           </div>
 
@@ -311,28 +332,28 @@ export default function TeamConfig({
               <thead>
                 <tr className="border-b border-bdr text-left text-xs text-muted">
                   <th className="px-4 py-2.5 font-normal">
-                    <button
-                      onClick={() => sort.toggle("name", false)}
-                      className="cursor-pointer hover:text-ink"
+                    <Link
+                      href={sortHref("name")}
+                      className="hover:text-ink"
                     >
-                      玩家{sort.key === "name" && (sort.desc ? " ↓" : " ↑")}
-                    </button>
+                      玩家{sortKey === "name" && (sortDesc ? " ↓" : " ↑")}
+                    </Link>
                   </th>
                   <th className="px-3 py-2.5 font-normal">
-                    <button
-                      onClick={() => sort.toggle("cls", false)}
-                      className="cursor-pointer hover:text-ink"
+                    <Link
+                      href={sortHref("cls")}
+                      className="hover:text-ink"
                     >
-                      職業{sort.key === "cls" && (sort.desc ? " ↓" : " ↑")}
-                    </button>
+                      職業{sortKey === "cls" && (sortDesc ? " ↓" : " ↑")}
+                    </Link>
                   </th>
                   <th className="px-3 py-2.5 text-right font-normal">
-                    <button
-                      onClick={() => sort.toggle("matchCount", true)}
-                      className="cursor-pointer hover:text-ink"
+                    <Link
+                      href={sortHref("matchCount")}
+                      className="hover:text-ink"
                     >
-                      場次{sort.key === "matchCount" && (sort.desc ? " ↓" : " ↑")}
-                    </button>
+                      場次{sortKey === "matchCount" && (sortDesc ? " ↓" : " ↑")}
+                    </Link>
                   </th>
                   <th className="px-3 py-2.5 font-normal">主團（必選）</th>
                   <th className="px-3 py-2.5 font-normal">副職（可不選）</th>
@@ -340,7 +361,7 @@ export default function TeamConfig({
                 </tr>
               </thead>
               <tbody>
-                {visible.map((r) => {
+                {rosterPage.entries.map((r) => {
                   const a = assignments[r.name];
                   return (
                     <tr key={r.name} className="border-b border-grid">
@@ -351,7 +372,9 @@ export default function TeamConfig({
                       </td>
                       <td className="px-3 py-2">
                         {teamNames.length === 0 ? (
-                          <span className="text-xs text-muted">請先在上方新增主團</span>
+                          <span className="text-xs text-muted">
+                            請先在上方新增主團
+                          </span>
                         ) : (
                           <div className="flex flex-wrap gap-1">
                             {teamNames.map((t) => (
@@ -409,9 +432,12 @@ export default function TeamConfig({
                     </tr>
                   );
                 })}
-                {visible.length === 0 && (
+                {rosterPage.entries.length === 0 && (
                   <tr>
-                    <td colSpan={6} className="px-4 py-8 text-center text-sm text-muted">
+                    <td
+                      colSpan={6}
+                      className="px-4 py-8 text-center text-sm text-muted"
+                    >
                       沒有符合條件的玩家
                     </td>
                   </tr>
@@ -419,6 +445,14 @@ export default function TeamConfig({
               </tbody>
             </table>
           </div>
+
+          <Pagination
+            basePath="/teams"
+            page={rosterPage.page}
+            totalPages={rosterPage.totalPages}
+            params={baseParams}
+            ariaLabel="陣容名單分頁"
+          />
         </>
       )}
     </div>
@@ -436,7 +470,6 @@ function NameListEditor({
   rename,
   remove,
   confirmDelete,
-  onItems,
   onRenamed,
   onDeleted,
 }: {
@@ -449,7 +482,6 @@ function NameListEditor({
   rename: (id: number, name: string) => Promise<ListResult>;
   remove: (id: number) => Promise<ListResult>;
   confirmDelete: (item: NamedItem) => string;
-  onItems: (items: NamedItem[]) => void;
   onRenamed?: (oldName: string, newName: string) => void;
   onDeleted?: (name: string) => void;
 }) {
@@ -467,10 +499,7 @@ function NameListEditor({
     startTransition(async () => {
       const res = await add(name);
       if (res.error) setError(res.error);
-      else if (res.items) {
-        onItems(res.items);
-        setNewName("");
-      }
+      else if (res.items) setNewName("");
     });
   };
 
@@ -482,10 +511,7 @@ function NameListEditor({
     startTransition(async () => {
       const res = await rename(item.id, name);
       if (res.error) setError(res.error);
-      else if (res.items) {
-        onItems(res.items);
-        onRenamed?.(item.name, name);
-      }
+      else if (res.items) onRenamed?.(item.name, name);
     });
   };
 
@@ -495,10 +521,7 @@ function NameListEditor({
     startTransition(async () => {
       const res = await remove(item.id);
       if (res.error) setError(res.error);
-      else if (res.items) {
-        onItems(res.items);
-        onDeleted?.(item.name);
-      }
+      else if (res.items) onDeleted?.(item.name);
     });
   };
 
@@ -551,7 +574,9 @@ function NameListEditor({
                 {item.name}
               </button>
             )}
-            <span className="text-xs text-muted">{counts[item.name] ?? 0} 人</span>
+            <span className="text-xs text-muted tabular-nums">
+              {counts[item.name] ?? 0} 人
+            </span>
             <button
               onClick={() => handleDelete(item)}
               aria-label={`刪除 ${item.name}`}

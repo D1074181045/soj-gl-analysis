@@ -316,4 +316,263 @@ describe("data layer privacy, new-format spring persistence, and roster aggregat
     // 帳號隔離：不可混入 owner 的場次
     expect((await dataModule.getUserMatchesPage(2, 1, 10)).total).toBe(0);
   });
+
+  it("paginates player names, aggregates full-history player detail, and filters/sorts/paginates ally roster", async () => {
+    const bulkUserId = await dbModule.insertReturningId("users", {
+      username: "bulkuser",
+      password_hash: "hash4",
+    });
+
+    // 空使用者
+    expect(await dataModule.getPlayerNamesPage(bulkUserId, { page: 1, pageSize: 10 })).toEqual({
+      players: [],
+      total: 0,
+      hasAnyData: false,
+      page: 1,
+      pageSize: 10,
+      totalPages: 1,
+    });
+    expect(
+      await dataModule.getAllyRosterPage(bulkUserId, {
+        teamNames: [],
+        subRoleNames: [],
+        teamFilter: "未分團",
+        page: 1,
+        pageSize: 10,
+      })
+    ).toMatchObject({ entries: [], totalFiltered: 0, totalRoster: 0, totalPages: 1 });
+
+    await dbModule.db
+      .insertInto("user_teams")
+      .values([
+        { user_id: bulkUserId, name: "進攻", sort_order: 0 },
+        { user_id: bulkUserId, name: "防守", sort_order: 1 },
+      ])
+      .execute();
+    await dbModule.db
+      .insertInto("user_sub_roles")
+      .values([{ user_id: bulkUserId, name: "保鑣", sort_order: 0 }])
+      .execute();
+
+    // 建立 12 場比賽：
+    // - 「主力」登場於全部 12 場（第 1~10 場舊版 NULL、第 11 場 0、第 12 場 2），且在第 12 場轉職為「龍吟」
+    // - 「隊友02」..「隊友12」各登場 1 場（我方，總共 12 位不重複我方玩家）
+    // - 「敵方01」登場 1 場（side=1，不該出現在我方名單，但要出現在 /players 列表）
+    // - 「特殊_100%」登場 1 場（side=0，測試 LIKE 萬用字元跳脫）
+    const playerRows: Array<{
+      match_id: number;
+      side: number;
+      name: string;
+      cls: string;
+      kills: number;
+      spring_consumed: number | null;
+      assists: number;
+      resources: number;
+      player_damage: number;
+      building_damage: number;
+      healing: number;
+      damage_taken: number;
+      deaths: number;
+      purify: number;
+      burn: number;
+    }> = [];
+
+    for (let i = 1; i <= 12; i++) {
+      const matchId = await dbModule.insertReturningId("matches", {
+        public_id: dbModule.newPublicId(),
+        user_id: bulkUserId,
+        title: `第 ${i} 場`,
+        ally_name: "我方幫",
+        ally_count: 2,
+        enemy_name: "對方幫",
+        enemy_count: 1,
+        created_at: `2026-11-${String(i).padStart(2, "0")} 12:00:00`,
+      });
+      playerRows.push({
+        match_id: matchId,
+        side: 0,
+        name: "主力",
+        cls: i === 12 ? "龍吟" : "碎夢",
+        kills: 10,
+        spring_consumed: i <= 10 ? null : i === 11 ? 0 : 2,
+        assists: 20,
+        resources: 0,
+        player_damage: 1000000,
+        building_damage: 0,
+        healing: 0,
+        damage_taken: 500000,
+        deaths: 2,
+        purify: 0,
+        burn: 0,
+      });
+      if (i >= 2) {
+        playerRows.push({
+          match_id: matchId,
+          side: 0,
+          name: `隊友${String(i).padStart(2, "0")}`,
+          cls: i % 2 === 0 ? "素問" : "鐵衣",
+          kills: i,
+          spring_consumed: null,
+          assists: 5,
+          resources: 0,
+          player_damage: 200000,
+          building_damage: 0,
+          healing: 0,
+          damage_taken: 100000,
+          deaths: 1,
+          purify: 0,
+          burn: 0,
+        });
+      }
+      if (i === 1) {
+        playerRows.push({
+          match_id: matchId,
+          side: 0,
+          name: "特殊_100%",
+          cls: "九靈",
+          kills: 3,
+          spring_consumed: null,
+          assists: 4,
+          resources: 0,
+          player_damage: 300000,
+          building_damage: 0,
+          healing: 0,
+          damage_taken: 100000,
+          deaths: 1,
+          purify: 0,
+          burn: 10,
+        });
+        playerRows.push({
+          match_id: matchId,
+          side: 1,
+          name: "敵方01",
+          cls: "神相",
+          kills: 5,
+          spring_consumed: null,
+          assists: 8,
+          resources: 0,
+          player_damage: 400000,
+          building_damage: 0,
+          healing: 0,
+          damage_taken: 100000,
+          deaths: 2,
+          purify: 0,
+          burn: 0,
+        });
+      }
+    }
+
+    for (let i = 0; i < playerRows.length; i += 20) {
+      await dbModule.db.insertInto("players").values(playerRows.slice(i, i + 20)).execute();
+    }
+
+    await dbModule.db
+      .insertInto("team_assignments")
+      .values([
+        { user_id: bulkUserId, player_name: "主力", main_team: "進攻", sub_role: "保鑣" },
+        { user_id: bulkUserId, player_name: "隊友02", main_team: "防守", sub_role: null },
+        { user_id: bulkUserId, player_name: "隊友03", main_team: "進攻", sub_role: null },
+      ])
+      .execute();
+
+    // /players 左側名單：13 我方 + 1 敵方 = 14 位，每頁 10 筆
+    const namesP1 = await dataModule.getPlayerNamesPage(bulkUserId, { page: 1, pageSize: 10 });
+    expect(namesP1.total).toBe(14);
+    expect(namesP1.totalPages).toBe(2);
+    expect(namesP1.hasAnyData).toBe(true);
+    expect(namesP1.players).toHaveLength(10);
+    expect(namesP1.players[0]).toEqual({ name: "主力", matchCount: 12 });
+
+    const namesP2 = await dataModule.getPlayerNamesPage(bulkUserId, { page: 2, pageSize: 10 });
+    expect(namesP2.players).toHaveLength(4);
+    expect(new Set([...namesP1.players, ...namesP2.players].map((p) => p.name)).size).toBe(14);
+
+    // 搜尋跳脫 % 和 _，且查無結果時 hasAnyData 仍為 true
+    const special = await dataModule.getPlayerNamesPage(bulkUserId, { search: "_100%", page: 1, pageSize: 10 });
+    expect(special.players.map((p) => p.name)).toEqual(["特殊_100%"]);
+    const noMatch = await dataModule.getPlayerNamesPage(bulkUserId, { search: "不存在的玩家", page: 1, pageSize: 10 });
+    expect(noMatch).toMatchObject({ players: [], total: 0, hasAnyData: true, totalPages: 1 });
+
+    // /players 單一玩家明細：統計涵蓋全部 12 場（含清泉 2 次），明細由新到舊每頁 10 筆
+    const detailP1 = await dataModule.getPlayerDetailPage(bulkUserId, "主力", { page: 1, pageSize: 10 });
+    expect(detailP1).not.toBeNull();
+    expect(detailP1!.total).toBe(12);
+    expect(detailP1!.totalPages).toBe(2);
+    expect(detailP1!.summary.matches).toBe(12);
+    expect(detailP1!.summary.hasAnySpring).toBe(true);
+    expect(detailP1!.summary.kills).toBeCloseTo((120 + 2) / 12);
+    expect(detailP1!.summary.kda).toBeCloseTo((120 + 2 + 240) / 24);
+    expect(detailP1!.entries[0].matchTitle).toBe("第 12 場");
+    expect(detailP1!.entries[9].matchTitle).toBe("第 3 場");
+    expect(detailP1!.entries.every((e) => /^[A-Za-z0-9_-]{22}$/.test(e.matchId))).toBe(true);
+
+    const detailP2 = await dataModule.getPlayerDetailPage(bulkUserId, "主力", { page: 2, pageSize: 10 });
+    expect(detailP2!.entries.map((e) => e.matchTitle)).toEqual(["第 2 場", "第 1 場"]);
+    expect(await dataModule.getPlayerDetailPage(bulkUserId, "不存在", { page: 1, pageSize: 10 })).toBeNull();
+
+    // 純舊版玩家 hasAnySpring 必須為 false
+    const legacyPlayer = await dataModule.getPlayerDetailPage(bulkUserId, "敵方01", { page: 1, pageSize: 10 });
+    expect(legacyPlayer!.summary.hasAnySpring).toBe(false);
+
+    // /teams 我方陣容：排除敵方，共 13 位（主力 + 隊友02..12 + 特殊_100%）
+    const rosterP1 = await dataModule.getAllyRosterPage(bulkUserId, {
+      teamNames: ["進攻", "防守"],
+      subRoleNames: ["保鑣"],
+      sortKey: "matchCount",
+      sortDesc: true,
+      page: 1,
+      pageSize: 10,
+    });
+    expect(rosterP1.totalRoster).toBe(13);
+    expect(rosterP1.totalFiltered).toBe(13);
+    expect(rosterP1.totalPages).toBe(2);
+    expect(rosterP1.entries[0]).toEqual({ name: "主力", cls: "龍吟", matchCount: 12 }); // 取最近一場職業「龍吟」
+    expect(rosterP1.teamCounts).toEqual({ 進攻: 2, 防守: 1, 未分團: 10 });
+    expect(rosterP1.subCounts).toEqual({ 保鑣: 1 });
+    expect(rosterP1.classes).toEqual(["九靈", "素問", "鐵衣", "龍吟"]);
+
+    // 篩選未分團與職業
+    const unassigned = await dataModule.getAllyRosterPage(bulkUserId, {
+      teamNames: ["進攻", "防守"],
+      subRoleNames: ["保鑣"],
+      teamFilter: "未分團",
+      page: 1,
+      pageSize: 10,
+    });
+    expect(unassigned.totalFiltered).toBe(10);
+    expect(unassigned.entries.some((e) => e.name === "主力" || e.name === "敵方01")).toBe(false);
+
+    // 沒有建立任何主團時篩選「未分團」仍可正常查詢（不可產生空 NOT IN ()）
+    const noTeamsUnassigned = await dataModule.getAllyRosterPage(bulkUserId, {
+      teamNames: [],
+      subRoleNames: [],
+      teamFilter: "未分團",
+      page: 1,
+      pageSize: 10,
+    });
+    expect(noTeamsUnassigned.totalFiltered).toBe(13);
+    expect(noTeamsUnassigned.entries).toHaveLength(10);
+
+    // 篩選轉職後的最新職業「龍吟」，只應出現「主力」
+    const dragons = await dataModule.getAllyRosterPage(bulkUserId, {
+      teamNames: ["進攻", "防守"],
+      subRoleNames: ["保鑣"],
+      clsFilter: "龍吟",
+      page: 1,
+      pageSize: 10,
+    });
+    expect(dragons.entries.map((e) => e.name)).toEqual(["主力"]);
+    expect(dragons.assignments["主力"]).toEqual({ mainTeam: "進攻", subRole: "保鑣" });
+    expect(dragons.teamCounts).toEqual({ 進攻: 2, 防守: 1, 未分團: 10 }); // 統計仍涵蓋全部名單
+
+    // 舊職業「碎夢」已無人使用，不應再出現在查詢結果
+    const oldCls = await dataModule.getAllyRosterPage(bulkUserId, {
+      teamNames: ["進攻", "防守"],
+      subRoleNames: ["保鑣"],
+      clsFilter: "碎夢",
+      page: 1,
+      pageSize: 10,
+    });
+    expect(oldCls.entries).toEqual([]);
+  });
 });
