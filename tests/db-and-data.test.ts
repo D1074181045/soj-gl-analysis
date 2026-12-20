@@ -117,7 +117,7 @@ describe("db helpers and legacy schema migration", () => {
       tables.find((t) => t.name === name)?.columns.map((c) => c.name) ?? [];
 
     expect(colsOf("matches")).toEqual(
-      expect.arrayContaining(["public_id", "team_defaults_loaded"])
+      expect.arrayContaining(["public_id", "team_defaults_loaded", "played_at", "note"])
     );
     expect(colsOf("players")).toContain("spring_consumed");
     expect(colsOf("match_team_assignments")).toContain("updated_at");
@@ -133,6 +133,8 @@ describe("db helpers and legacy schema migration", () => {
     expect(matches[0].id).toMatch(/^[A-Za-z0-9_-]{22}$/);
     expect(matches[0].id).not.toBe("1");
     expect(matches[0].createdAt).toBe("2026-10-17T12:00:00Z");
+    expect(matches[0].playedAt).toBeNull();
+    expect(matches[0].note).toBeNull();
 
     const legacyDetail = await dataModule.getMatchForUser(matches[0].id, 1);
     expect(legacyDetail).not.toBeNull();
@@ -574,5 +576,130 @@ describe("data layer privacy, new-format spring persistence, and roster aggregat
       pageSize: 10,
     });
     expect(oldCls.entries).toEqual([]);
+  });
+
+  it("orders matches and latest class by COALESCE(played_at, created_at), exposes note on share page, and counts active sessions", async () => {
+    expect(dbModule.toDbTimestamp(new Date("2026-12-06T11:30:45.000Z"))).toBe(
+      "2026-12-06 11:30:45"
+    );
+
+    const editUserId = await dbModule.insertReturningId("users", {
+      username: "edituser",
+      password_hash: "hash5",
+    });
+    const pubA = dbModule.newPublicId();
+    const pubB = dbModule.newPublicId();
+    const shareB = dbModule.newPublicId();
+
+    const matchA = await dbModule.insertReturningId("matches", {
+      public_id: pubA,
+      user_id: editUserId,
+      title: "上傳較早但比賽較晚",
+      ally_name: "甲幫",
+      ally_count: 1,
+      enemy_name: "乙幫",
+      enemy_count: 1,
+      created_at: "2026-10-01 12:00:00",
+      played_at: dbModule.toDbTimestamp(new Date("2026-12-20T12:00:00Z")),
+      note: null,
+    });
+    const matchB = await dbModule.insertReturningId("matches", {
+      public_id: pubB,
+      user_id: editUserId,
+      title: "上傳較晚但比賽較早",
+      ally_name: "甲幫",
+      ally_count: 1,
+      enemy_name: "乙幫",
+      enemy_count: 1,
+      share_token: shareB,
+      created_at: "2026-12-10 12:00:00",
+      played_at: dbModule.toDbTimestamp(new Date("2026-10-10T12:00:00Z")),
+      note: "本場重點：守好中路高地",
+    });
+
+    await dbModule.db
+      .insertInto("players")
+      .values([
+        {
+          match_id: matchA,
+          side: 0,
+          name: "測試員",
+          cls: "龍吟", // 比賽較晚，應為最新職業
+          kills: 10,
+          spring_consumed: 0,
+          assists: 20,
+          resources: 0,
+          player_damage: 100,
+          building_damage: 0,
+          healing: 0,
+          damage_taken: 100,
+          deaths: 1,
+          purify: 0,
+          burn: 0,
+        },
+        {
+          match_id: matchB,
+          side: 0,
+          name: "測試員",
+          cls: "素問", // 比賽較早
+          kills: 0,
+          spring_consumed: 0,
+          assists: 50,
+          resources: 0,
+          player_damage: 10,
+          building_damage: 0,
+          healing: 100,
+          damage_taken: 100,
+          deaths: 1,
+          purify: 5,
+          burn: 0,
+        },
+      ])
+      .execute();
+
+    // 場次排序以 played_at 優先
+    const listed = await dataModule.getUserMatchesPage(editUserId, 1, 10);
+    expect(listed.matches.map((m) => m.id)).toEqual([pubA, pubB]);
+    expect(listed.matches[0].playedAt).toBe("2026-12-20T12:00:00Z");
+    expect(listed.matches[1].note).toBe("本場重點：守好中路高地");
+
+    // 分享頁同步顯示備註與比賽時間
+    const shared = await dataModule.getMatchByShareToken(shareB);
+    expect(shared!.note).toBe("本場重點：守好中路高地");
+    expect(shared!.playedAt).toBe("2026-10-10T12:00:00Z");
+
+    // 最新職業以 played_at 較晚的「龍吟」為準
+    const roster = await dataModule.getAllyRosterPage(editUserId, {
+      teamNames: [],
+      subRoleNames: [],
+      page: 1,
+      pageSize: 10,
+    });
+    expect(roster.entries[0]).toEqual({ name: "測試員", cls: "龍吟", matchCount: 2 });
+
+    // /players 明細排序以 played_at DESC 為準
+    const detail = await dataModule.getPlayerDetailPage(editUserId, "測試員", {
+      page: 1,
+      pageSize: 10,
+    });
+    expect(detail!.entries.map((e) => e.matchId)).toEqual([pubA, pubB]);
+
+    // 帳號資訊僅統計未過期 session
+    await dbModule.db
+      .insertInto("sessions")
+      .values([
+        { token: "active-1", user_id: editUserId, expires_at: Date.now() + 60_000 },
+        { token: "active-2", user_id: editUserId, expires_at: Date.now() + 120_000 },
+        { token: "expired-1", user_id: editUserId, expires_at: Date.now() - 60_000 },
+      ])
+      .execute();
+
+    const info = await dataModule.getAccountInfo(editUserId);
+    expect(info).toMatchObject({
+      username: "edituser",
+      matchCount: 2,
+      activeSessions: 2,
+    });
+    expect(info!.createdAt.length).toBeGreaterThan(0);
   });
 });

@@ -40,6 +40,8 @@ interface MatchRow {
   enemy_count: number;
   share_token: string | null;
   created_at: Date | string;
+  played_at: Date | string | null;
+  note: string | null;
 }
 
 // bigint 欄位在 pg/mysql 可能回傳字串，統一轉數字
@@ -77,6 +79,8 @@ function toSummary(r: MatchRow): MatchSummary {
     enemyCount: r.enemy_count,
     shareToken: r.share_token,
     createdAt: toIso(r.created_at),
+    playedAt: r.played_at ? toIso(r.played_at) : null,
+    note: r.note ?? null,
   };
 }
 
@@ -86,7 +90,7 @@ export async function getUserMatches(userId: number): Promise<MatchSummary[]> {
     .selectFrom("matches")
     .selectAll()
     .where("user_id", "=", userId)
-    .orderBy("created_at", "desc")
+    .orderBy(sql`coalesce(played_at, created_at)`, "desc")
     .orderBy("id", "desc")
     .execute();
   return rows.map(toSummary);
@@ -131,7 +135,7 @@ export async function getUserMatchesPage(
     .selectFrom("matches")
     .selectAll()
     .where("user_id", "=", userId)
-    .orderBy("created_at", "desc")
+    .orderBy(sql`coalesce(played_at, created_at)`, "desc")
     .orderBy("id", "desc")
     .limit(safeSize)
     .offset((currentPage - 1) * safeSize)
@@ -188,6 +192,7 @@ export interface PlayerHistoryEntry {
   matchId: string; // public id
   matchTitle: string;
   createdAt: string;
+  playedAt: string | null;
   side: number;
   guildName: string;
   opponentName: string;
@@ -205,11 +210,12 @@ export async function getPlayerHistoryIndex(userId: number): Promise<PlayerHisto
       "m.public_id as match_public_id",
       "m.title",
       "m.created_at",
+      "m.played_at",
       "m.ally_name",
       "m.enemy_name",
     ])
     .where("m.user_id", "=", userId)
-    .orderBy("m.created_at", "asc")
+    .orderBy(sql`coalesce(m.played_at, m.created_at)`, "asc")
     .orderBy("m.id", "asc")
     .orderBy("p.id", "asc")
     .execute();
@@ -217,6 +223,7 @@ export async function getPlayerHistoryIndex(userId: number): Promise<PlayerHisto
     matchId: r.match_public_id,
     matchTitle: r.title,
     createdAt: toIso(r.created_at),
+    playedAt: r.played_at ? toIso(r.played_at) : null,
     side: r.side,
     guildName: r.side === 0 ? r.ally_name : r.enemy_name,
     opponentName: r.side === 0 ? r.enemy_name : r.ally_name,
@@ -233,7 +240,7 @@ export async function getAllyRoster(userId: number): Promise<RosterEntry[]> {
     .select(["p.name", "p.cls"])
     .where("m.user_id", "=", userId)
     .where("p.side", "=", 0)
-    .orderBy("m.created_at", "asc")
+    .orderBy(sql`coalesce(m.played_at, m.created_at)`, "asc")
     .orderBy("m.id", "asc")
     .execute();
   const map = new Map<string, RosterEntry>();
@@ -420,12 +427,13 @@ export async function getPlayerDetailPage(
       "m.public_id as match_public_id",
       "m.title",
       "m.created_at",
+      "m.played_at",
       "m.ally_name",
       "m.enemy_name",
     ])
     .where("m.user_id", "=", userId)
     .where("p.name", "=", playerName)
-    .orderBy("m.created_at", "desc")
+    .orderBy(sql`coalesce(m.played_at, m.created_at)`, "desc")
     .orderBy("m.id", "desc")
     .orderBy("p.id", "desc")
     .limit(safeSize)
@@ -448,6 +456,7 @@ export async function getPlayerDetailPage(
       matchId: r.match_public_id,
       matchTitle: r.title,
       createdAt: toIso(r.created_at),
+      playedAt: r.played_at ? toIso(r.played_at) : null,
       side: r.side,
       guildName: r.side === 0 ? r.ally_name : r.enemy_name,
       opponentName: r.side === 0 ? r.enemy_name : r.ally_name,
@@ -506,7 +515,7 @@ export async function getAllyRosterPage(
           .select([
             "p.name",
             "p.cls",
-            "m.created_at",
+            sql`coalesce(m.played_at, m.created_at)`.as("effective_at"),
             "m.id as match_id",
             "p.id as player_id",
           ])
@@ -526,7 +535,7 @@ export async function getAllyRosterPage(
           .select([
             "name",
             "cls",
-            sql<number>`row_number() over (partition by name order by created_at desc, match_id desc, player_id desc)`.as(
+            sql<number>`row_number() over (partition by name order by effective_at desc, match_id desc, player_id desc)`.as(
               "rn"
             ),
           ])
@@ -769,4 +778,42 @@ export async function getUserSubRolesByMatch(publicId: string): Promise<UserSubR
   await ready();
   const m = await resolveMatch(publicId);
   return m ? getUserSubRoles(m.userId) : [];
+}
+
+export interface AccountInfo {
+  username: string;
+  createdAt: string;
+  matchCount: number;
+  activeSessions: number;
+}
+
+// 帳號設定頁資訊（含已上傳場次數與未過期登入工作階段數）
+export async function getAccountInfo(userId: number): Promise<AccountInfo | null> {
+  await ready();
+  const now = Date.now();
+  const [userRow, matchRow, sessionRow] = await Promise.all([
+    db
+      .selectFrom("users")
+      .select(["username", "created_at"])
+      .where("id", "=", userId)
+      .executeTakeFirst(),
+    db
+      .selectFrom("matches")
+      .select((eb) => eb.fn.countAll().as("total"))
+      .where("user_id", "=", userId)
+      .executeTakeFirst(),
+    db
+      .selectFrom("sessions")
+      .select((eb) => eb.fn.countAll().as("total"))
+      .where("user_id", "=", userId)
+      .where("expires_at", ">=", now)
+      .executeTakeFirst(),
+  ]);
+  if (!userRow) return null;
+  return {
+    username: userRow.username,
+    createdAt: toIso(userRow.created_at),
+    matchCount: Number(matchRow?.total ?? 0),
+    activeSessions: Number(sessionRow?.total ?? 0),
+  };
 }

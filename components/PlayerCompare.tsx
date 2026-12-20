@@ -366,7 +366,7 @@ export default function PlayerCompare({
                               {e.matchTitle}
                             </Link>
                             <span className="ml-2 text-xs text-muted">
-                              {fmtDate(e.createdAt)}
+                              {fmtDate(e.playedAt ?? e.createdAt)}
                             </span>
                           </td>
                           <td className="py-2 pr-3 text-ink2">

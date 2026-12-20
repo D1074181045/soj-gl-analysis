@@ -4,6 +4,7 @@ import crypto from "node:crypto";
 import bcrypt from "bcryptjs";
 import { revalidatePath } from "next/cache";
 import { redirect } from "next/navigation";
+import { sql } from "kysely";
 import type { ExpressionBuilder } from "kysely";
 import db, {
   DIALECT,
@@ -12,9 +13,16 @@ import db, {
   ready,
   seedDefaultSubRoles,
   seedDefaultTeams,
+  toDbTimestamp,
 } from "./db";
 import type { Database } from "./db";
-import { createSession, destroySession, getCurrentUser } from "./auth";
+import {
+  clearSessionCookie,
+  createSession,
+  destroySession,
+  getCurrentUser,
+  getSessionToken,
+} from "./auth";
 import { decodeCsv, parseGuildWarCsv } from "./parse";
 import { getUserSubRoles, getUserTeams } from "./data";
 import { UNASSIGNED_LABEL } from "./types";
@@ -22,6 +30,8 @@ import type { TeamMap, UserSubRole, UserTeam } from "./types";
 
 export interface ActionState {
   error?: string;
+  message?: string;
+  ok?: boolean;
 }
 
 export async function registerAction(
@@ -72,6 +82,164 @@ export async function loginAction(
 
 export async function logoutAction(): Promise<void> {
   await destroySession();
+  redirect("/login");
+}
+
+export async function changeUsernameAction(
+  _prev: ActionState,
+  formData: FormData
+): Promise<ActionState> {
+  const user = await getCurrentUser();
+  if (!user) redirect("/login");
+
+  const username = String(formData.get("username") ?? "").trim();
+  if (username.length < 3 || username.length > 20) {
+    return { error: "帳號長度需為 3–20 字元" };
+  }
+  if (username === user.username) {
+    return { ok: true, message: "帳號名稱未變更" };
+  }
+
+  await ready();
+  const exists = await db
+    .selectFrom("users")
+    .select("id")
+    .where("username", "=", username)
+    .executeTakeFirst();
+  if (exists && exists.id !== user.id) {
+    return { error: "此帳號已被使用" };
+  }
+
+  await db
+    .updateTable("users")
+    .set({ username })
+    .where("id", "=", user.id)
+    .execute();
+
+  revalidatePath("/", "layout");
+  revalidatePath("/settings");
+  return { ok: true, message: "帳號名稱已更新" };
+}
+
+export async function changePasswordAction(
+  _prev: ActionState,
+  formData: FormData
+): Promise<ActionState> {
+  const user = await getCurrentUser();
+  if (!user) redirect("/login");
+
+  const currentPassword = String(formData.get("currentPassword") ?? "");
+  const newPassword = String(formData.get("newPassword") ?? "");
+  const confirmPassword = String(formData.get("confirmPassword") ?? "");
+
+  if (!currentPassword) return { error: "請輸入目前密碼" };
+  if (newPassword.length < 6) return { error: "新密碼至少需要 6 個字元" };
+  if (newPassword !== confirmPassword) return { error: "兩次輸入的新密碼不一致" };
+  if (newPassword === currentPassword) {
+    return { error: "新密碼不可與目前密碼相同" };
+  }
+
+  await ready();
+  const row = await db
+    .selectFrom("users")
+    .select("password_hash")
+    .where("id", "=", user.id)
+    .executeTakeFirst();
+  if (!row || !bcrypt.compareSync(currentPassword, row.password_hash)) {
+    return { error: "目前密碼錯誤" };
+  }
+
+  const nextHash = bcrypt.hashSync(newPassword, 10);
+  await db
+    .updateTable("users")
+    .set({ password_hash: nextHash })
+    .where("id", "=", user.id)
+    .execute();
+
+  // 修改密碼後自動登出其他裝置，僅保留目前登入裝置
+  const currentToken = await getSessionToken();
+  const now = Date.now();
+  let revoked = 0;
+  if (currentToken) {
+    const res = await db
+      .deleteFrom("sessions")
+      .where("user_id", "=", user.id)
+      .where("token", "!=", currentToken)
+      .where("expires_at", ">=", now)
+      .executeTakeFirst();
+    revoked = Number(res.numDeletedRows ?? 0);
+    await db
+      .deleteFrom("sessions")
+      .where("user_id", "=", user.id)
+      .where("expires_at", "<", now)
+      .execute();
+  }
+
+  revalidatePath("/settings");
+  return {
+    ok: true,
+    message:
+      revoked > 0
+        ? `密碼已更新，並已自動登出其他 ${revoked} 個裝置`
+        : "密碼已更新",
+  };
+}
+
+export async function revokeOtherSessionsAction(): Promise<ActionState> {
+  const user = await getCurrentUser();
+  if (!user) redirect("/login");
+  await ready();
+
+  const currentToken = await getSessionToken();
+  const now = Date.now();
+  let revoked = 0;
+  if (currentToken) {
+    const res = await db
+      .deleteFrom("sessions")
+      .where("user_id", "=", user.id)
+      .where("token", "!=", currentToken)
+      .where("expires_at", ">=", now)
+      .executeTakeFirst();
+    revoked = Number(res.numDeletedRows ?? 0);
+    await db
+      .deleteFrom("sessions")
+      .where("user_id", "=", user.id)
+      .where("expires_at", "<", now)
+      .execute();
+  }
+
+  revalidatePath("/settings");
+  return {
+    ok: true,
+    message:
+      revoked > 0 ? `已登出其他 ${revoked} 個裝置` : "目前沒有其他登入中的裝置",
+  };
+}
+
+export async function deleteAccountAction(
+  _prev: ActionState,
+  formData: FormData
+): Promise<ActionState> {
+  const user = await getCurrentUser();
+  if (!user) redirect("/login");
+
+  const password = String(formData.get("password") ?? "");
+  const confirmed = formData.get("confirm") === "on";
+  if (!confirmed) return { error: "請先勾選確認了解此動作無法復原" };
+  if (!password) return { error: "請輸入目前密碼以確認刪除" };
+
+  await ready();
+  const row = await db
+    .selectFrom("users")
+    .select("password_hash")
+    .where("id", "=", user.id)
+    .executeTakeFirst();
+  if (!row || !bcrypt.compareSync(password, row.password_hash)) {
+    return { error: "密碼錯誤" };
+  }
+
+  await db.deleteFrom("users").where("id", "=", user.id).execute();
+  await clearSessionCookie();
   redirect("/login");
 }
 
@@ -172,6 +340,8 @@ export async function deleteMatchAction(formData: FormData): Promise<void> {
   const id = await requireOwnedMatch(user.id, publicId);
   await db.deleteFrom("matches").where("id", "=", id).execute();
   revalidatePath("/dashboard");
+  revalidatePath("/players");
+  revalidatePath("/teams");
 }
 
 export async function enableShareAction(formData: FormData): Promise<void> {
@@ -193,6 +363,116 @@ export async function disableShareAction(formData: FormData): Promise<void> {
   await db.updateTable("matches").set({ share_token: null }).where("id", "=", id).execute();
   revalidatePath("/dashboard");
   revalidatePath(`/match/${publicId}`);
+}
+
+export async function updateMatchAction(
+  _prev: ActionState,
+  formData: FormData
+): Promise<ActionState> {
+  const user = await getCurrentUser();
+  if (!user) redirect("/login");
+
+  const publicId = String(formData.get("id") ?? "");
+  const title = String(formData.get("title") ?? "").trim();
+  const allyName = String(formData.get("allyName") ?? "").trim();
+  const enemyName = String(formData.get("enemyName") ?? "").trim();
+  const playedAtIso = String(formData.get("playedAtIso") ?? "").trim();
+  const noteRaw = String(formData.get("note") ?? "").trim();
+
+  if (!title) return { error: "請填寫場次標題" };
+  if (title.length > 60) return { error: "標題最多 60 個字" };
+  if (!allyName || !enemyName) return { error: "請填寫我方與對方幫會名稱" };
+  if (allyName.length > 40 || enemyName.length > 40) {
+    return { error: "幫會名稱最多 40 個字" };
+  }
+  if (noteRaw.length > 1000) return { error: "備註最多 1000 個字" };
+
+  let playedAtValue: string | null = null;
+  if (playedAtIso) {
+    const parsedDate = new Date(playedAtIso);
+    if (Number.isNaN(parsedDate.getTime())) {
+      return { error: "比賽日期時間格式錯誤" };
+    }
+    playedAtValue = toDbTimestamp(parsedDate);
+  }
+
+  let parsedCsv = null;
+  const file = formData.get("file");
+  if (file instanceof File && file.size > 0) {
+    if (file.size > 5 * 1024 * 1024) {
+      return { error: "檔案過大（上限 5MB）" };
+    }
+    try {
+      const buf = Buffer.from(await file.arrayBuffer());
+      parsedCsv = parseGuildWarCsv(decodeCsv(buf));
+    } catch (e) {
+      return { error: e instanceof Error ? e.message : "CSV 解析失敗" };
+    }
+  }
+
+  await ready();
+  const owned = await db
+    .selectFrom("matches")
+    .select(["id", "share_token"])
+    .where("public_id", "=", publicId)
+    .where("user_id", "=", user.id)
+    .executeTakeFirst();
+  if (!owned) return { error: "找不到場次或無權限" };
+
+  await db.transaction().execute(async (trx) => {
+    await trx
+      .updateTable("matches")
+      .set({
+        title,
+        ally_name: allyName,
+        enemy_name: enemyName,
+        played_at: playedAtValue,
+        note: noteRaw || null,
+        ...(parsedCsv
+          ? {
+              ally_count: parsedCsv.ally.memberCount,
+              enemy_count: parsedCsv.enemy.memberCount,
+            }
+          : {}),
+      })
+      .where("id", "=", owned.id)
+      .execute();
+
+    if (parsedCsv) {
+      await trx.deleteFrom("players").where("match_id", "=", owned.id).execute();
+      const rows = [parsedCsv.ally, parsedCsv.enemy].flatMap((section, side) =>
+        section.players.map((p) => ({
+          match_id: owned.id,
+          side,
+          name: p.name,
+          cls: p.cls,
+          kills: p.kills,
+          spring_consumed: p.springConsumed,
+          assists: p.assists,
+          resources: p.resources,
+          player_damage: p.playerDamage,
+          building_damage: p.buildingDamage,
+          healing: p.healing,
+          damage_taken: p.damageTaken,
+          deaths: p.deaths,
+          purify: p.purify,
+          burn: p.burn,
+        }))
+      );
+      for (let i = 0; i < rows.length; i += 50) {
+        await trx.insertInto("players").values(rows.slice(i, i + 50)).execute();
+      }
+    }
+  });
+
+  revalidatePath("/dashboard");
+  revalidatePath(`/match/${publicId}`);
+  revalidatePath("/players");
+  revalidatePath("/teams");
+  if (owned.share_token) {
+    revalidatePath(`/share/${owned.share_token}`);
+  }
+  return { ok: true, message: "已儲存變更" };
 }
 
 // 驗證主團/副職；兩者都必須是該使用者自訂清單中的名稱（副職可為 null）
@@ -306,7 +586,7 @@ export async function loadMatchTeamDefaultsAction(matchPublicId: string): Promis
       .where("a.player_name", "in", (eb) => eb.selectFrom("players")
         .select("name").where("match_id", "=", matchId).where("side", "=", 0))
       .orderBy("a.updated_at", "desc")
-      .orderBy("m.created_at", "desc")
+      .orderBy(sql`coalesce(m.played_at, m.created_at)`, "desc")
       .orderBy("m.id", "desc")
       .execute();
     const seen = new Set(current.map((r) => r.player_name));

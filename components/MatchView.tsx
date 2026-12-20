@@ -29,6 +29,7 @@ import {
 } from "./viz";
 import PlayerDetailModal from "./PlayerDetailModal";
 import ClassDetailModal from "./ClassDetailModal";
+import MatchEditModal from "./MatchEditModal";
 import Dropdown from "./Dropdown";
 import { SortTh, playerSortValue, useSortable, useSortedPlayers } from "./sortable";
 
@@ -89,6 +90,7 @@ export default function MatchView({
   shareBanner?: boolean;
 }) {
   const [tab, setTab] = useState<Tab>("overview");
+  const [editingMatch, setEditingMatch] = useState(false);
   // 本場調整以樂觀更新維護；生效設定 = 統一配置被本場調整覆蓋
   const [overrides, setOverrides] = useState<TeamMap>(matchTeams);
   const effectiveTeams = useMemo(
@@ -131,20 +133,51 @@ export default function MatchView({
       )}
 
       <header>
-        <h1 className="text-xl font-semibold">{match.title}</h1>
-        <p className="mt-1.5 flex flex-wrap items-center gap-x-2 text-sm text-ink2">
-          <span className="inline-flex items-center gap-1.5">
-            <span className="inline-block size-2.5 rounded-full bg-ally" />
-            {match.allyName}（{match.allyCount} 人）
-          </span>
-          <span className="text-muted">vs</span>
-          <span className="inline-flex items-center gap-1.5">
-            <span className="inline-block size-2.5 rounded-full bg-enemy" />
-            {match.enemyName}（{match.enemyCount} 人）
-          </span>
-          <span className="text-xs text-muted">・{fmtDate(match.createdAt)} 上傳</span>
-        </p>
+        <div className="flex flex-wrap items-start justify-between gap-3">
+          <div className="min-w-0">
+            <h1 className="text-xl font-semibold">{match.title}</h1>
+            <p className="mt-1.5 flex flex-wrap items-center gap-x-2 text-sm text-ink2">
+              <span className="inline-flex items-center gap-1.5">
+                <span className="inline-block size-2.5 rounded-full bg-ally" />
+                {match.allyName}（{match.allyCount} 人）
+              </span>
+              <span className="text-muted">vs</span>
+              <span className="inline-flex items-center gap-1.5">
+                <span className="inline-block size-2.5 rounded-full bg-enemy" />
+                {match.enemyName}（{match.enemyCount} 人）
+              </span>
+              <span className="text-xs text-muted">
+                ・
+                {match.playedAt
+                  ? `${fmtDate(match.playedAt)} 比賽（${fmtDate(match.createdAt)} 上傳）`
+                  : `${fmtDate(match.createdAt)} 上傳`}
+              </span>
+            </p>
+          </div>
+          {!shareBanner && (
+            <button
+              type="button"
+              onClick={() => setEditingMatch(true)}
+              className="shrink-0 rounded-md border border-bdr bg-surface px-3 py-1.5 text-sm text-ink2 hover:bg-wash hover:text-ink cursor-pointer"
+            >
+              編輯場次
+            </button>
+          )}
+        </div>
+        {match.note && (
+          <div className="mt-3 rounded-lg border border-bdr bg-surface px-4 py-3 text-sm text-ink2">
+            <p className="mb-1 text-xs font-medium text-muted">備註</p>
+            <p className="whitespace-pre-wrap">{match.note}</p>
+          </div>
+        )}
       </header>
+
+      {editingMatch && (
+        <MatchEditModal
+          match={match}
+          onClose={() => setEditingMatch(false)}
+        />
+      )}
 
       <nav className="flex gap-1 border-b border-bdr">
         {tabList.map(([key, label]) => (

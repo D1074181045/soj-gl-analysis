@@ -2,7 +2,7 @@ import type { Metadata } from "next";
 import Link from "next/link";
 import "./globals.css";
 import { getCurrentUser } from "@/lib/auth";
-import { logoutAction } from "@/lib/actions";
+import AccountMenu from "@/components/AccountMenu";
 
 export const metadata: Metadata = {
   title: "幫會聯賽戰報",
@@ -15,24 +15,24 @@ export default async function RootLayout({ children }: LayoutProps<"/">) {
     <html lang="zh-Hant" className="h-full antialiased">
       <body className="min-h-full flex flex-col">
         <header className="border-b border-bdr bg-surface">
-          <nav className="mx-auto flex h-14 w-full max-w-6xl items-center gap-6 px-4">
-            <Link href={user ? "/dashboard" : "/login"} className="font-semibold">
+          <nav className="mx-auto flex h-14 w-full max-w-6xl items-center gap-4 sm:gap-6 px-4">
+            <Link href={user ? "/dashboard" : "/login"} className="font-semibold shrink-0">
               幫會聯賽戰報
             </Link>
             {user && (
               <>
                 <Link
                   href="/dashboard"
-                  className="text-sm text-ink2 hover:text-ink"
+                  className="text-sm text-ink2 hover:text-ink shrink-0"
                 >
                   我的場次
                 </Link>
-                <Link href="/teams" className="text-sm text-ink2 hover:text-ink">
+                <Link href="/teams" className="text-sm text-ink2 hover:text-ink shrink-0">
                   陣容配置
                 </Link>
                 <Link
                   href="/players"
-                  className="text-sm text-ink2 hover:text-ink"
+                  className="text-sm text-ink2 hover:text-ink shrink-0"
                 >
                   玩家跨場比較
                 </Link>
@@ -40,14 +40,7 @@ export default async function RootLayout({ children }: LayoutProps<"/">) {
             )}
             <div className="ml-auto flex items-center gap-4">
               {user ? (
-                <>
-                  <span className="text-sm text-muted">{user.username}</span>
-                  <form action={logoutAction}>
-                    <button className="text-sm text-ink2 hover:text-ink cursor-pointer">
-                      登出
-                    </button>
-                  </form>
-                </>
+                <AccountMenu username={user.username} />
               ) : (
                 <>
                   <Link href="/login" className="text-sm text-ink2 hover:text-ink">

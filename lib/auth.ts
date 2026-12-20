@@ -46,6 +46,16 @@ export async function getCurrentUser(): Promise<SessionUser | null> {
   return { id: row.id, username: row.username };
 }
 
+export async function getSessionToken(): Promise<string | undefined> {
+  const store = await cookies();
+  return store.get(SESSION_COOKIE)?.value;
+}
+
+export async function clearSessionCookie(): Promise<void> {
+  const store = await cookies();
+  store.delete(SESSION_COOKIE);
+}
+
 export async function destroySession(): Promise<void> {
   const store = await cookies();
   const token = store.get(SESSION_COOKIE)?.value;

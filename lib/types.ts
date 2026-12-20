@@ -35,6 +35,8 @@ export interface MatchSummary {
   enemyCount: number;
   shareToken: string | null;
   createdAt: string;
+  playedAt: string | null; // 比賽日期時間（可空；排序以 playedAt ?? createdAt 計算）
+  note: string | null; // 備註（同步顯示於公開分享頁）
 }
 
 export interface MatchDetail extends MatchSummary {

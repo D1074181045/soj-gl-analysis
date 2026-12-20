@@ -33,6 +33,8 @@ export interface MatchesTable {
   enemy_count: number;
   share_token: string | null;
   created_at: Generated<Date | string>;
+  played_at: Date | string | null; // 比賽日期時間（可空；排序以 COALESCE(played_at, created_at) 計算）
+  note: string | null; // 場次備註（同步顯示於公開分享頁）
   team_defaults_loaded: Generated<number>; // 首次開啟本場調整後，不再自動套用歷史配置
 }
 export interface PlayersTable {
@@ -240,6 +242,18 @@ async function ensureTeamDefaultsColumns(): Promise<void> {
   }
 }
 
+// 舊資料庫缺少 played_at / note 時補上（皆 nullable，舊場次保持 NULL）。
+async function ensureMatchEditColumns(): Promise<void> {
+  const tables = await db.introspection.getTables();
+  const matchCols = tables.find((t) => t.name === "matches")?.columns ?? [];
+  if (!matchCols.some((c) => c.name === "played_at")) {
+    await db.schema.alterTable("matches").addColumn("played_at", timestampType()).execute();
+  }
+  if (!matchCols.some((c) => c.name === "note")) {
+    await db.schema.alterTable("matches").addColumn("note", sql`text`).execute();
+  }
+}
+
 async function ensureSchema(): Promise<void> {
   await db.schema
     .createTable("users")
@@ -275,6 +289,8 @@ async function ensureSchema(): Promise<void> {
     .addColumn("enemy_count", "integer", (c) => c.notNull())
     .addColumn("share_token", keyText(), (c) => c.unique())
     .addColumn("created_at", timestampType(), (c) => c.notNull().defaultTo(nowDefault()))
+    .addColumn("played_at", timestampType())
+    .addColumn("note", sql`text`)
     .addColumn("team_defaults_loaded", "integer", (c) => c.notNull().defaultTo(0))
     .execute();
 
@@ -332,6 +348,7 @@ async function ensureSchema(): Promise<void> {
     .execute();
 
   await ensureTeamDefaultsColumns();
+  await ensureMatchEditColumns();
 
   await db.schema
     .createTable("user_teams")
@@ -448,6 +465,12 @@ export function toIso(v: Date | string | null | undefined): string {
   const s = String(v);
   if (s.includes("T")) return s;
   return s.replace(" ", "T") + "Z";
+}
+
+// 寫入時間戳記：SQLite／MySQL 統一存 UTC 'YYYY-MM-DD HH:MM:SS' 以與 CURRENT_TIMESTAMP 對齊排序
+export function toDbTimestamp(d: Date): string {
+  if (DIALECT === "postgres") return d.toISOString();
+  return d.toISOString().slice(0, 19).replace("T", " ");
 }
 
 export default db;
