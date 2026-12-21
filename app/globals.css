@@ -322,10 +322,10 @@ section.rounded-xl, aside.rounded-xl, .history { box-shadow: var(--paper-shadow)
   overflow-wrap: anywhere;
   text-wrap: balance;
 }
-.guild-stats { gap: 16px; justify-content: center; color: var(--ink-2); }
-.guild-stats > span { gap: 10px; font-size: 14px; }
-.guild-stats b { color: var(--ink); font: bold 24px/1.1 Arial, sans-serif; }
-.guild-stats > span + span { border-left: 1px solid var(--baseline); padding-left: 16px; }
+.guild-stats { gap: 12px; justify-content: center; color: var(--ink-2); }
+.guild-stats > span { flex-direction: column; gap: 5px; font-size: 14px; }
+.guild-stats b { color: var(--ink); font: bold clamp(20px, 1.75vw, 24px)/1.1 Arial, sans-serif; }
+.guild-stats > span + span { border-left: 1px solid var(--baseline); padding-left: 12px; }
 .versus {
   display: grid;
   width: 6%;
@@ -396,6 +396,7 @@ section.rounded-xl, aside.rounded-xl, .history { box-shadow: var(--paper-shadow)
 @media (max-width: 1120px) {
   .battle > :is(.ally,.enemy) { width: 34%; }
   .guild-stats { flex-direction: column; gap: 6px; }
+  .guild-stats > span { flex-direction: row; gap: 10px; }
   .guild-stats > span + span { padding-left: 0; border: none; }
   .guild-stats b { font-size: 20px; }
   .guild-name { margin-bottom: 10px; }

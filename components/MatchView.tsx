@@ -236,7 +236,8 @@ function GuildSummary({ name, count, players, enemy = false }: {
   const kills = sum(players, "kills");
   const deaths = sum(players, "deaths");
   const assists = sum(players, "assists");
-  const damage = sum(players, "playerDamage");
+  const playerDamage = sum(players, "playerDamage");
+  const buildingDamage = sum(players, "buildingDamage");
   const detail = `擊敗 ${fmtInt(kills)} / 重傷 ${fmtInt(deaths)} / 助攻 ${fmtInt(assists)}`;
   return (
     <div className={enemy ? "enemy" : "ally"}>
@@ -247,7 +248,8 @@ function GuildSummary({ name, count, players, enemy = false }: {
           KDA <b>{fmtKda(kills, deaths, assists)}</b>
           <span className="sr-only">{detail}</span>
         </span>
-        <span title={fmtInt(damage)}>對玩家傷害 <b>{fmtCompact(damage)}</b></span>
+        <span title={fmtInt(playerDamage)}>對玩家傷害 <b>{fmtCompact(playerDamage)}</b></span>
+        <span title={fmtInt(buildingDamage)}>對建築傷害 <b>{fmtCompact(buildingDamage)}</b></span>
       </div>
     </div>
   );
