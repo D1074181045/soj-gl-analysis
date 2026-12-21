@@ -9,6 +9,13 @@ import AccountMenu from "@/components/AccountMenu";
 export const metadata: Metadata = {
   title: "幫會聯賽戰報",
   description: "逆水寒幫會聯賽結算視覺化",
+  icons: {
+    icon: [
+      { url: "/icons/icon-48.png", sizes: "48x48", type: "image/png" },
+      { url: "/icons/icon-192.png", sizes: "192x192", type: "image/png" },
+    ],
+    apple: { url: "/apple-touch-icon.png", sizes: "180x180", type: "image/png" },
+  },
 };
 
 export default async function RootLayout({ children }: LayoutProps<"/">) {
