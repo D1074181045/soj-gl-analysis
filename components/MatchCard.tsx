@@ -1,6 +1,7 @@
 "use client";
 
-import { useState } from "react";
+import LocalTime from "./LocalTime";
+import { useEffect, useRef, useState } from "react";
 import Link from "next/link";
 import type { MatchSummary } from "@/lib/types";
 import {
@@ -8,113 +9,102 @@ import {
   disableShareAction,
   enableShareAction,
 } from "@/lib/actions";
-import { fmtDate } from "@/lib/format";
 import MatchEditModal from "./MatchEditModal";
+import { Icon } from "./Icon";
 
 export default function MatchCard({ match }: { match: MatchSummary }) {
-  const [copied, setCopied] = useState(false);
   const [editing, setEditing] = useState(false);
-  const shareUrl =
-    match.shareToken && typeof window !== "undefined"
-      ? `${window.location.origin}/share/${match.shareToken}`
-      : null;
+  const [open, setOpen] = useState(false);
+  const [copyLabel, setCopyLabel] = useState("複製分享連結");
+  const actions = useRef<HTMLDivElement>(null);
+  const trigger = useRef<HTMLButtonElement>(null);
+  const href = `/match/${match.id}`;
+
+  useEffect(() => {
+    if (!open) return;
+    const dismiss = (event: Event) => {
+      if (!actions.current?.contains(event.target as Node)) setOpen(false);
+    };
+    const escape = (event: KeyboardEvent) => {
+      if (event.key === "Escape") {
+        setOpen(false);
+        trigger.current?.focus();
+      }
+    };
+    document.addEventListener("pointerdown", dismiss);
+    document.addEventListener("focusin", dismiss);
+    document.addEventListener("keydown", escape);
+    return () => {
+      document.removeEventListener("pointerdown", dismiss);
+      document.removeEventListener("focusin", dismiss);
+      document.removeEventListener("keydown", escape);
+    };
+  }, [open]);
+
+  async function copyShareLink() {
+    const url = `${window.location.origin}/share/${match.shareToken}`;
+    try {
+      await navigator.clipboard.writeText(url);
+      setCopyLabel("已複製！");
+      setTimeout(() => setCopyLabel("複製分享連結"), 1500);
+    } catch {
+      window.prompt("請複製分享連結", url);
+    }
+  }
 
   return (
-    <>
-      <div className="flex flex-wrap items-center gap-4 rounded-xl border border-bdr bg-surface p-4">
-        <div className="min-w-0 flex-1">
-          <Link
-            href={`/match/${match.id}`}
-            className="font-medium hover:text-accent"
-          >
-            {match.title}
-          </Link>
-          <p className="mt-1 flex flex-wrap items-center gap-x-2 text-sm text-ink2">
-            <span className="inline-flex items-center gap-1.5">
-              <span className="inline-block size-2.5 rounded-full bg-ally" />
-              {match.allyName}（{match.allyCount} 人）
-            </span>
-            <span className="text-muted">vs</span>
-            <span className="inline-flex items-center gap-1.5">
-              <span className="inline-block size-2.5 rounded-full bg-enemy" />
-              {match.enemyName}（{match.enemyCount} 人）
-            </span>
+    <article className="history-row">
+      <div className="min-w-0">
+        <Link className="font-semibold hover:text-accent" href={href}>{match.title}</Link>
+        {match.note && (
+          <p className="mt-1 line-clamp-2 whitespace-pre-wrap text-xs text-ink2" title={match.note}>
+            {match.note}
           </p>
-          <p className="mt-1 text-xs text-muted">
-            {match.playedAt
-              ? `${fmtDate(match.playedAt)} 比賽 · ${fmtDate(match.createdAt)} 上傳`
-              : `${fmtDate(match.createdAt)} 上傳`}
-          </p>
-          {match.note && (
-            <p className="mt-1.5 line-clamp-2 whitespace-pre-wrap text-xs text-ink2">
-              {match.note}
-            </p>
-          )}
-        </div>
-
-        <div className="flex flex-wrap items-center gap-2">
-          <Link
-            href={`/match/${match.id}`}
-            className="rounded-md border border-bdr px-3 py-1.5 text-sm hover:bg-wash"
-          >
-            檢視
+        )}
+      </div>
+      <div className="history-date text-sm text-ink2 tabular-nums">
+        {match.playedAt && <p><LocalTime iso={match.playedAt} /></p>}
+        <p className={match.playedAt ? "mt-1 text-xs" : undefined}><LocalTime iso={match.createdAt} /> 上傳</p>
+      </div>
+      <div className="duel">
+        <span className="guild ally">{match.allyName}<small>{match.allyCount} 人</small></span>
+        <i>VS</i>
+        <span className="guild enemy">{match.enemyName}<small>{match.enemyCount} 人</small></span>
+      </div>
+      <div className="history-status text-sm">
+        {match.shareToken ? (
+          <Link href={`/share/${match.shareToken}`} className="inline-flex items-center gap-1.5 text-accent hover:underline">
+            <Icon name="share" size={15} />已分享
           </Link>
-          <button
-            type="button"
-            onClick={() => setEditing(true)}
-            className="rounded-md border border-bdr px-3 py-1.5 text-sm hover:bg-wash cursor-pointer"
-          >
-            編輯
-          </button>
-
-          {match.shareToken ? (
-            <>
-              <button
-                onClick={async () => {
-                  if (!shareUrl) return;
-                  await navigator.clipboard.writeText(shareUrl);
-                  setCopied(true);
-                  setTimeout(() => setCopied(false), 1500);
-                }}
-                className="rounded-md border border-bdr px-3 py-1.5 text-sm hover:bg-wash cursor-pointer"
-              >
-                {copied ? "已複製！" : "複製分享連結"}
-              </button>
-              <form action={disableShareAction}>
-                <input type="hidden" name="id" value={match.id} />
-                <button className="rounded-md border border-bdr px-3 py-1.5 text-sm text-ink2 hover:bg-wash cursor-pointer">
-                  取消分享
-                </button>
-              </form>
-            </>
-          ) : (
-            <form action={enableShareAction}>
-              <input type="hidden" name="id" value={match.id} />
-              <button className="rounded-md border border-bdr px-3 py-1.5 text-sm hover:bg-wash cursor-pointer">
-                啟用分享
-              </button>
-            </form>
-          )}
-
-          <form
-            action={deleteMatchAction}
-            onSubmit={(e) => {
-              if (!confirm(`確定要刪除「${match.title}」嗎？此動作無法復原。`)) {
-                e.preventDefault();
-              }
-            }}
-          >
-            <input type="hidden" name="id" value={match.id} />
-            <button className="rounded-md border border-bdr px-3 py-1.5 text-sm text-bad hover:bg-wash cursor-pointer">
-              刪除
-            </button>
-          </form>
-        </div>
+        ) : <span className="text-ink2">未分享</span>}
       </div>
 
-      {editing && (
-        <MatchEditModal match={match} onClose={() => setEditing(false)} />
-      )}
-    </>
+      <div ref={actions} className="history-actions relative flex items-center justify-end gap-1">
+        <Link href={href} className="outline-action">檢視<Icon name="right" size={14} /></Link>
+        <button ref={trigger} type="button" aria-label={`更多操作，${match.title}`}
+          className="grid size-9 place-items-center rounded-md hover:bg-wash"
+          aria-expanded={open} onClick={() => setOpen(!open)}>
+          <Icon name="more" size={20} />
+        </button>
+        {open && (
+          <div className="match-actions absolute top-full right-0 z-20 w-40 rounded-lg border border-bdr bg-surface py-1 shadow-lg">
+            <button onClick={() => { setOpen(false); setEditing(true); }}>編輯</button>
+            {match.shareToken && <button onClick={copyShareLink}>{copyLabel}</button>}
+            <form action={match.shareToken ? disableShareAction : enableShareAction}
+              onSubmit={() => setOpen(false)}>
+              <input type="hidden" name="id" value={match.id} />
+              <button>{match.shareToken ? "取消分享" : "啟用分享"}</button>
+            </form>
+            <form action={deleteMatchAction} onSubmit={(e) => {
+              if (!confirm(`確定要刪除「${match.title}」嗎？此動作無法復原。`)) e.preventDefault();
+            }}>
+              <input type="hidden" name="id" value={match.id} />
+              <button className="border-t border-grid text-bad">刪除</button>
+            </form>
+          </div>
+        )}
+      </div>
+      {editing && <MatchEditModal match={match} onClose={() => setEditing(false)} />}
+    </article>
   );
 }

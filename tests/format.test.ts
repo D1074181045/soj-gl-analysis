@@ -54,6 +54,11 @@ describe("format helpers", () => {
     expect(fmtPct(1)).toBe("100.0%");
   });
 
+  it("renders an explicit local time with a consistent date separator", () => {
+    expect(fmtDate("2026-12-06T16:30:00Z", "Asia/Taipei")).toBe("2026/12/07 00:30");
+    expect(fmtDate("2026-12-06 16:30:00", "UTC")).toBe("2026/12/06 16:30");
+  });
+
   it("parses both SQLite UTC timestamps and ISO strings in fmtDate", () => {
     const fromSqlite = fmtDate("2026-12-06 10:30:00");
     const fromIso = fmtDate("2026-12-06T10:30:00Z");

@@ -1,5 +1,6 @@
 "use client";
 
+import ClassLabel from "./ClassLabel";
 import { useEffect, useMemo, useState } from "react";
 import type { PlayerStats, TeamMap } from "@/lib/types";
 import { hasSpringData, metricAppliesToClass, teamLabel, totalKillsOf } from "@/lib/types";
@@ -171,7 +172,10 @@ export default function PlayerDetailModal({
     return g;
   }, [team, teams, sideLabel, teamNames]);
 
-  const mates = assignment ? teamGroups.get(assignment.mainTeam) ?? [] : [];
+  const mates = useMemo(
+    () => assignment ? teamGroups.get(assignment.mainTeam) ?? [] : [],
+    [assignment, teamGroups]
+  );
 
   // 本團貢獻：通用指標以全團為比較對象；化羽/清泉、焚骨只與本團「同職業」比較
   const teamContributions = useMemo(() => {
@@ -234,7 +238,7 @@ export default function PlayerDetailModal({
           <div>
             <h3 className="text-lg font-semibold">{player.name}</h3>
             <p className="mt-0.5 text-sm text-ink2">
-              {player.cls} ·{" "}
+              <ClassLabel name={player.cls} /> ·{" "}
               <span className="inline-flex items-center gap-1.5">
                 <span
                   className="inline-block size-2 rounded-full"

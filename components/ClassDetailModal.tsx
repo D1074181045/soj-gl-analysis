@@ -1,5 +1,6 @@
 "use client";
 
+import ClassLabel from "./ClassLabel";
 import { useEffect, useMemo } from "react";
 import type { PlayerStats } from "@/lib/types";
 import { hasSpringData, metricAppliesToClass, totalKillsOf } from "@/lib/types";
@@ -158,7 +159,7 @@ export default function ClassDetailModal({
       >
         <div className="mb-5 flex items-start justify-between gap-4">
           <div>
-            <h3 className="text-lg font-semibold">{cls}</h3>
+            <h3 className="text-lg font-semibold"><ClassLabel name={cls} /></h3>
             <p className="mt-0.5 text-sm text-ink2">
               <span className="inline-flex items-center gap-1.5">
                 <span

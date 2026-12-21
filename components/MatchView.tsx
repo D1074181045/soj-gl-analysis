@@ -1,5 +1,9 @@
 "use client";
 
+import LocalTime from "./LocalTime";
+import Link from "next/link";
+import { Icon } from "./Icon";
+import ClassLabel from "./ClassLabel";
 import { useMemo, useState, useTransition } from "react";
 import {
   Bar,
@@ -18,14 +22,12 @@ import {
   loadMatchTeamDefaultsAction,
   setMatchTeamAssignmentAction,
 } from "@/lib/actions";
-import { fmtAvg, fmtCompact, fmtDate, fmtInt, fmtKda, fmtKills } from "@/lib/format";
+import { fmtAvg, fmtCompact, fmtInt, fmtKda, fmtKills } from "@/lib/format";
 import {
   ALLY_COLOR,
   ENEMY_COLOR,
   ChartTooltip,
-  CompareRow,
   SeriesLegend,
-  StatTile,
 } from "./viz";
 import PlayerDetailModal from "./PlayerDetailModal";
 import ClassDetailModal from "./ClassDetailModal";
@@ -34,6 +36,8 @@ import Dropdown from "./Dropdown";
 import { SortTh, playerSortValue, useSortable, useSortedPlayers } from "./sortable";
 
 type Tab = "overview" | "class" | "players" | "teams";
+const tabIcon = { overview: "grid", class: "chart", players: "person", teams: "flag" } as const;
+
 type MetricKey =
   | "kills"
   | "deaths"
@@ -133,41 +137,41 @@ export default function MatchView({
       )}
 
       <header>
-        <div className="flex flex-wrap items-start justify-between gap-3">
-          <div className="min-w-0">
-            <h1 className="text-xl font-semibold">{match.title}</h1>
-            <p className="mt-1.5 flex flex-wrap items-center gap-x-2 text-sm text-ink2">
-              <span className="inline-flex items-center gap-1.5">
-                <span className="inline-block size-2.5 rounded-full bg-ally" />
-                {match.allyName}（{match.allyCount} 人）
-              </span>
-              <span className="text-muted">vs</span>
-              <span className="inline-flex items-center gap-1.5">
-                <span className="inline-block size-2.5 rounded-full bg-enemy" />
-                {match.enemyName}（{match.enemyCount} 人）
-              </span>
-              <span className="text-xs text-muted">
-                ・
-                {match.playedAt
-                  ? `${fmtDate(match.playedAt)} 比賽（${fmtDate(match.createdAt)} 上傳）`
-                  : `${fmtDate(match.createdAt)} 上傳`}
-              </span>
-            </p>
-          </div>
+        <div className="report-title">
           {!shareBanner && (
-            <button
-              type="button"
-              onClick={() => setEditingMatch(true)}
-              className="shrink-0 rounded-md border border-bdr bg-surface px-3 py-1.5 text-sm text-ink2 hover:bg-wash hover:text-ink cursor-pointer"
-            >
-              編輯場次
-            </button>
+            <Link href="/dashboard" className="inline-flex items-center gap-2 text-sm text-ink2 hover:text-accent">
+              <Icon name="back" />我的場次
+            </Link>
           )}
+          <h1 className="font-semibold">{match.title}</h1>
+          <p className="report-time">
+            <Icon name="cal" size={16} />
+            {match.playedAt && <span><LocalTime iso={match.playedAt} /> 比賽</span>}
+            <span><LocalTime iso={match.createdAt} /> 上傳</span>
+          </p>
+          {!shareBanner && (
+            <div className="ml-auto flex shrink-0 items-center gap-3">
+              {match.shareToken && (
+                <Link href={`/share/${match.shareToken}`} title="開啟分享頁" aria-label="開啟分享頁"
+                  className="flex items-center gap-1 text-sm text-accent hover:underline">
+                  <Icon name="share" size={16} /><span className="hidden lg:inline">分享中</span>
+                </Link>
+              )}
+              <button type="button" onClick={() => setEditingMatch(true)} className="outline-action">
+                <Icon name="edit" size={16} />編輯場次
+              </button>
+            </div>
+          )}
+        </div>
+        <div className="battle">
+          <GuildSummary name={match.allyName} count={match.allyCount} players={match.ally} />
+          <div className="versus">VS</div>
+          <GuildSummary name={match.enemyName} count={match.enemyCount} players={match.enemy} enemy />
         </div>
         {match.note && (
           <div className="mt-3 rounded-lg border border-bdr bg-surface px-4 py-3 text-sm text-ink2">
             <p className="mb-1 text-xs font-medium text-muted">備註</p>
-            <p className="whitespace-pre-wrap">{match.note}</p>
+            <p className="whitespace-pre-wrap wrap-anywhere">{match.note}</p>
           </div>
         )}
       </header>
@@ -179,18 +183,10 @@ export default function MatchView({
         />
       )}
 
-      <nav className="flex gap-1 border-b border-bdr">
+      <nav className="report-tabs" aria-label="戰報分頁">
         {tabList.map(([key, label]) => (
-          <button
-            key={key}
-            onClick={() => setTab(key)}
-            className={`-mb-px border-b-2 px-4 py-2 text-sm cursor-pointer ${
-              tab === key
-                ? "border-accent font-medium text-ink"
-                : "border-transparent text-ink2 hover:text-ink"
-            }`}
-          >
-            {label}
+          <button key={key} onClick={() => setTab(key)} aria-pressed={tab === key}>
+            <Icon name={tabIcon[key]} />{label}
           </button>
         ))}
       </nav>
@@ -231,6 +227,32 @@ export default function MatchView({
   );
 }
 
+function GuildSummary({ name, count, players, enemy = false }: {
+  name: string;
+  count: number;
+  players: PlayerStats[];
+  enemy?: boolean;
+}) {
+  const kills = sum(players, "kills");
+  const deaths = sum(players, "deaths");
+  const assists = sum(players, "assists");
+  const damage = sum(players, "playerDamage");
+  const detail = `擊敗 ${fmtInt(kills)} / 重傷 ${fmtInt(deaths)} / 助攻 ${fmtInt(assists)}`;
+  return (
+    <div className={enemy ? "enemy" : "ally"}>
+      <div className="guild-tag">{enemy ? "對方" : "我方"}<span />{count} 人</div>
+      <p className="guild-name">{name}</p>
+      <div className="guild-stats">
+        <span title={detail}>
+          KDA <b>{fmtKda(kills, deaths, assists)}</b>
+          <span className="sr-only">{detail}</span>
+        </span>
+        <span title={fmtInt(damage)}>對玩家傷害 <b>{fmtCompact(damage)}</b></span>
+      </div>
+    </div>
+  );
+}
+
 function OverviewTab({
   match,
   hasSpring,
@@ -257,118 +279,69 @@ function OverviewTab({
     );
   }, [match]);
 
-  const allyRawKills = match.ally.reduce((s, p) => s + p.kills, 0);
-  const allySpring = match.ally.reduce((s, p) => s + (p.springConsumed ?? 0), 0);
-  const allyTotalKills = allyRawKills + allySpring;
-  const enemyRawKills = match.enemy.reduce((s, p) => s + p.kills, 0);
-  const enemySpring = match.enemy.reduce((s, p) => s + (p.springConsumed ?? 0), 0);
-  const enemyTotalKills = enemyRawKills + enemySpring;
-  const allyDeaths = sum(match.ally, "deaths");
-  const allyAssists = sum(match.ally, "assists");
-  const enemyDeaths = sum(match.enemy, "deaths");
-  const enemyAssists = sum(match.enemy, "assists");
+  const peak = Math.max(1, ...classData.map(c => Math.max(c.ally, c.enemy)));
 
   return (
-    <div className="flex flex-col gap-5">
-      <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">
-        <StatTile
-          label="我方 KDA"
-          value={fmtKda(allyTotalKills, allyDeaths, allyAssists)}
-          sub={`${fmtInt(allyTotalKills)} / ${fmtInt(allyDeaths)} / ${fmtInt(allyAssists)}`}
-        />
-        <StatTile
-          label="對方 KDA"
-          value={fmtKda(enemyTotalKills, enemyDeaths, enemyAssists)}
-          sub={`${fmtInt(enemyTotalKills)} / ${fmtInt(enemyDeaths)} / ${fmtInt(enemyAssists)}`}
-        />
-        <StatTile
-          label="我方對玩家傷害"
-          value={fmtCompact(sum(match.ally, "playerDamage"))}
-        />
-        <StatTile
-          label="對方對玩家傷害"
-          value={fmtCompact(sum(match.enemy, "playerDamage"))}
-        />
-      </div>
-
-      <section className="rounded-xl border border-bdr bg-surface p-5">
-        <div className="mb-4 flex flex-wrap items-center justify-between gap-2">
-          <h2 className="font-semibold">全隊數據對比</h2>
+    <div className="overview-grid tabular-nums">
+      <section>
+        <header>
+          <h2>全隊數據對比</h2>
           <SeriesLegend items={legendItems} />
+        </header>
+        <div className="metrics">
+          {OVERVIEW_METRICS.map(({ key, label, fmt }) => {
+            const ally = sum(match.ally, key);
+            const enemy = sum(match.enemy, key);
+            const max = Math.max(1, ally, enemy);
+            const split = key === "kills" && hasSpring;
+            return (
+              <div className="metric" key={key}>
+                <MetricValue players={match.ally} total={ally} fmt={fmt} split={split} />
+                <div className="track ally"><span style={{ width: `${ally / max * 100}%` }} /></div>
+                <span>{split ? "擊敗/清泉" : label}</span>
+                <div className="track enemy"><span style={{ width: `${enemy / max * 100}%` }} /></div>
+                <MetricValue players={match.enemy} total={enemy} fmt={fmt} split={split} />
+              </div>
+            );
+          })}
         </div>
-        <div className="flex flex-col gap-3.5">
-          {OVERVIEW_METRICS.map((m) => (
-            <CompareRow
-              key={m.key}
-              label={hasSpring && m.key === "kills" ? "擊敗/清泉" : m.label}
-              a={sum(match.ally, m.key)}
-              b={sum(match.enemy, m.key)}
-              fmt={m.fmt}
-              valueWidth={hasSpring ? "w-28" : "w-20"}
-              labels={
-                hasSpring && m.key === "kills"
-                  ? [
-                      `${fmtInt(allyTotalKills)} (${fmtInt(allyRawKills)}/${fmtInt(allySpring)})`,
-                      `${fmtInt(enemyTotalKills)} (${fmtInt(enemyRawKills)}/${fmtInt(enemySpring)})`,
-                    ]
-                  : undefined
-              }
-              titles={
-                hasSpring && m.key === "kills"
-                  ? [
-                      `合計 ${fmtInt(allyTotalKills)}（擊敗 ${fmtInt(allyRawKills)}＋清泉 ${fmtInt(allySpring)}）`,
-                      `合計 ${fmtInt(enemyTotalKills)}（擊敗 ${fmtInt(enemyRawKills)}＋清泉 ${fmtInt(enemySpring)}）`,
-                    ]
-                  : undefined
-              }
-            />
+      </section>
+      <section>
+        <header>
+          <h2>職業構成 <small>人數</small></h2>
+          <SeriesLegend items={legendItems} />
+        </header>
+        <div className="class-counts">
+          {classData.map(({ cls, ally, enemy }) => (
+            <div key={cls} className="class-count">
+              <ClassLabel name={cls} />
+              <div className="class-bars">
+                <span className="ally" style={{ width: `${ally / peak * 100}%` }} />
+                <span className="enemy" style={{ width: `${enemy / peak * 100}%` }} />
+              </div>
+              <b className="ally" title={match.allyName}><span className="sr-only">我方</span>{ally}</b>
+              <b className="enemy" title={match.enemyName}><span className="sr-only">對方</span>{enemy}</b>
+            </div>
           ))}
         </div>
       </section>
-
-      <section className="rounded-xl border border-bdr bg-surface p-5">
-        <div className="mb-2 flex flex-wrap items-center justify-between gap-2">
-          <h2 className="font-semibold">職業構成（人數）</h2>
-          <SeriesLegend items={legendItems} />
-        </div>
-        <ResponsiveContainer width="100%" height={280}>
-          <BarChart data={classData} barGap={2} margin={{ top: 8, right: 8 }}>
-            <CartesianGrid vertical={false} stroke="var(--grid)" strokeWidth={1} />
-            <XAxis
-              dataKey="cls"
-              tick={{ fill: "var(--muted)", fontSize: 12 }}
-              axisLine={{ stroke: "var(--baseline)" }}
-              tickLine={false}
-            />
-            <YAxis
-              allowDecimals={false}
-              width={32}
-              tick={{ fill: "var(--muted)", fontSize: 12 }}
-              axisLine={false}
-              tickLine={false}
-            />
-            <Tooltip
-              cursor={{ fill: "var(--wash)" }}
-              content={<ChartTooltip fmt={fmtInt} />}
-            />
-            <Bar
-              dataKey="ally"
-              name={match.allyName}
-              fill={ALLY_COLOR}
-              radius={[4, 4, 0, 0]}
-              maxBarSize={24}
-            />
-            <Bar
-              dataKey="enemy"
-              name={match.enemyName}
-              fill={ENEMY_COLOR}
-              radius={[4, 4, 0, 0]}
-              maxBarSize={24}
-            />
-          </BarChart>
-        </ResponsiveContainer>
-      </section>
     </div>
+  );
+}
+
+function MetricValue({ players, total, fmt, split }: {
+  players: PlayerStats[];
+  total: number;
+  fmt: (value: number) => string;
+  split: boolean;
+}) {
+  const raw = split ? players.reduce((acc, p) => acc + p.kills, 0) : 0;
+  const spring = total - raw;
+  return (
+    <strong title={split ? `合計 ${fmtInt(total)}（擊敗 ${fmtInt(raw)}＋清泉 ${fmtInt(spring)}）` : fmtInt(total)}>
+      {fmt(total)}
+      {split && <small>({fmtInt(raw)}/{fmtInt(spring)})</small>}
+    </strong>
   );
 }
 
@@ -464,49 +437,51 @@ function ClassTab({
             </button>
           ))}
         </div>
-        <ResponsiveContainer width="100%" height={320}>
-          <BarChart data={chartData} barGap={2} margin={{ top: 8, right: 8 }}>
-            <CartesianGrid vertical={false} stroke="var(--grid)" strokeWidth={1} />
-            <XAxis
-              dataKey="cls"
-              tick={{ fill: "var(--muted)", fontSize: 12 }}
-              axisLine={{ stroke: "var(--baseline)" }}
-              tickLine={false}
-            />
-            <YAxis
-              width={56}
-              tick={{ fill: "var(--muted)", fontSize: 12 }}
-              axisLine={false}
-              tickLine={false}
-              tickFormatter={(v: number) => fmtCompact(v)}
-            />
-            <Tooltip
-              cursor={{ fill: "var(--wash)" }}
-              content={<ChartTooltip fmt={fmtAvg} />}
-            />
-            <Bar
-              dataKey="ally"
-              name={match.allyName}
-              fill={ALLY_COLOR}
-              radius={[4, 4, 0, 0]}
-              maxBarSize={24}
-            />
-            <Bar
-              dataKey="enemy"
-              name={match.enemyName}
-              fill={ENEMY_COLOR}
-              radius={[4, 4, 0, 0]}
-              maxBarSize={24}
-            />
-          </BarChart>
-        </ResponsiveContainer>
+        <div className="overflow-x-auto">
+          <ResponsiveContainer width="100%" minWidth={classes.length * 54 + 72} height={320}>
+            <BarChart data={chartData} barGap={2} margin={{ top: 8, right: 8 }}>
+              <CartesianGrid vertical={false} stroke="var(--grid)" strokeWidth={1} />
+              <XAxis
+                dataKey="cls"
+                tick={{ fill: "var(--muted)", fontSize: 12 }}
+                axisLine={{ stroke: "var(--baseline)" }}
+                tickLine={false}
+              />
+              <YAxis
+                width={56}
+                tick={{ fill: "var(--muted)", fontSize: 12 }}
+                axisLine={false}
+                tickLine={false}
+                tickFormatter={(v: number) => fmtCompact(v)}
+              />
+              <Tooltip
+                cursor={{ fill: "var(--wash)" }}
+                content={<ChartTooltip fmt={fmtAvg} />}
+              />
+              <Bar
+                dataKey="ally"
+                name={match.allyName}
+                fill={ALLY_COLOR}
+                radius={[4, 4, 0, 0]}
+                maxBarSize={24}
+              />
+              <Bar
+                dataKey="enemy"
+                name={match.enemyName}
+                fill={ENEMY_COLOR}
+                radius={[4, 4, 0, 0]}
+                maxBarSize={24}
+              />
+            </BarChart>
+          </ResponsiveContainer>
+        </div>
         <p className="mt-2 text-xs text-muted">目前指標：{metricLabel}</p>
       </section>
 
       <section className="rounded-xl border border-bdr bg-surface p-5">
         <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
           <h2 className="font-semibold">職業平均一覽</h2>
-          <div className="flex gap-1">
+          <div className="flex flex-wrap gap-1 wrap-anywhere">
             {(
               [
                 [0, match.allyName],
@@ -551,7 +526,7 @@ function ClassTab({
                   onClick={() => setSelectedCls(r.cls)}
                   className="cursor-pointer border-b border-grid hover:bg-wash"
                 >
-                  <td className="py-2 pr-3 font-medium">{r.cls}</td>
+                  <td className="py-2 pr-3 font-medium"><ClassLabel name={r.cls} /></td>
                   <td className="py-2 pr-3 text-right">{r.count}</td>
                   <td
                     className="py-2 pr-3 text-right"
@@ -689,7 +664,7 @@ function PlayersTab({
   return (
     <section className="rounded-xl border border-bdr bg-surface p-5">
       <div className="mb-4 flex flex-wrap items-center gap-3">
-        <div className="flex gap-1">
+        <div className="flex flex-wrap gap-1 wrap-anywhere">
           {(
             [
               [0, match.allyName],
@@ -712,7 +687,7 @@ function PlayersTab({
                 className="inline-block size-2 rounded-full"
                 style={{
                   background: s === 0 ? "var(--ally)" : "var(--enemy)",
-                  outline: side === s ? "2px solid rgba(255,255,255,0.6)" : "none",
+                  outline: side === s ? "2px solid var(--surface)" : "none",
                 }}
               />
               {name}
@@ -720,6 +695,7 @@ function PlayersTab({
           ))}
         </div>
         <Dropdown
+          showClassIcons
           value={clsFilter}
           onChange={setClsFilter}
           className="w-36"
@@ -775,7 +751,7 @@ function PlayersTab({
                     }}
                     className="text-ink2 underline decoration-dotted underline-offset-2 hover:text-accent cursor-pointer"
                   >
-                    {p.cls}
+                    <ClassLabel name={p.cls} />
                   </button>
                 </td>
                 <td
@@ -1119,7 +1095,7 @@ function TeamsTab({
                     return (
                       <tr key={p.id ?? p.name} className="border-b border-grid">
                         <td className="py-1.5 pr-3 font-medium">{p.name}</td>
-                        <td className="py-1.5 pr-3 text-ink2">{p.cls}</td>
+                        <td className="py-1.5 pr-3 text-ink2"><ClassLabel name={p.cls} /></td>
                         <td className="py-1.5 pr-3">
                           {teamNames.length === 0 ? (
                             <span className="text-xs text-muted">
@@ -1292,7 +1268,7 @@ function TeamsTab({
       <section className="rounded-xl border border-bdr bg-surface p-5">
         <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
           <h2 className="font-semibold">各團對比（{match.allyName}）</h2>
-          <div className="flex gap-1">
+          <div className="flex flex-wrap gap-1 wrap-anywhere">
             {(
               [
                 ["total", "總量"],
@@ -1458,7 +1434,7 @@ function TeamMemberSection({
                     </span>
                   )}
                 </td>
-                <td className="py-2 pr-3 text-ink2">{p.cls}</td>
+                <td className="py-2 pr-3 text-ink2"><ClassLabel name={p.cls} /></td>
                 <td className="py-2 pr-3">
                   {teams[p.name]?.subRole ? (
                     <span className="rounded border border-bdr px-1.5 py-0.5 text-xs text-ink2">

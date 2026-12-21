@@ -36,16 +36,25 @@ export default async function DashboardPage({
 
   return (
     <div className="flex flex-col gap-6">
-      <UploadForm />
+      <header className="landscape dashboard-hero">
+        <h1>我的場次</h1>
+        <p>逆水寒・幫會聯賽戰報</p>
+        <UploadForm />
+      </header>
       <section>
-        <div className="mb-3 flex flex-wrap items-baseline justify-between gap-2">
-          <h2 className="font-semibold">
-            我的場次{total > 0 && `（${total}）`}
+        <div className="mb-4 flex flex-wrap items-center justify-between gap-2">
+          <h2 className="flex items-center gap-3 font-semibold">
+            歷史戰報
+            <span className="rounded-full border border-bdr bg-surface px-3 py-1 font-sans text-xs font-normal text-ink2">
+              共 {total} 場
+            </span>
           </h2>
-          {totalPages > 1 && (
+          {totalPages > 1 ? (
             <p className="text-xs text-muted tabular-nums">
               第 {page} / {totalPages} 頁 · 顯示第 {start}–{end} 筆
             </p>
+          ) : total > 0 && (
+            <p className="text-sm text-ink2">依比賽或上傳時間排序</p>
           )}
         </div>
         {total === 0 ? (
@@ -54,7 +63,14 @@ export default async function DashboardPage({
           </p>
         ) : (
           <>
-            <div className="flex flex-col gap-3">
+            <div className="history rounded-xl border border-bdr bg-surface">
+              <div className="history-row history-heading" aria-hidden="true">
+                <span>場次名稱</span>
+                <span>比賽時間</span>
+                <span>對戰幫會</span>
+                <span>分享狀態</span>
+                <span className="text-center">操作</span>
+              </div>
               {matches.map((m) => (
                 <MatchCard key={m.id} match={m} />
               ))}

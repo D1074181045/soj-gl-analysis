@@ -1,4 +1,3 @@
-import Link from "next/link";
 import { notFound, redirect } from "next/navigation";
 import MatchView from "@/components/MatchView";
 import { getCurrentUser } from "@/lib/auth";
@@ -26,24 +25,12 @@ export default async function MatchPage(props: PageProps<"/match/[id]">) {
   const subRoleNames = userSubRoles.map((s) => s.name);
 
   return (
-    <div className="flex flex-col gap-4">
-      <div className="flex items-center justify-between">
-        <Link href="/dashboard" className="text-sm text-ink2 hover:text-ink">
-          ← 回我的場次
-        </Link>
-        {match.shareToken && (
-          <span className="text-xs text-muted">
-            分享中：/share/{match.shareToken}
-          </span>
-        )}
-      </div>
-      <MatchView
-        match={match}
-        teams={teams}
-        matchTeams={matchTeams}
-        teamNames={teamNames}
-        subRoleNames={subRoleNames}
-      />
-    </div>
+    <MatchView
+      match={match}
+      teams={teams}
+      matchTeams={matchTeams}
+      teamNames={teamNames}
+      subRoleNames={subRoleNames}
+    />
   );
 }

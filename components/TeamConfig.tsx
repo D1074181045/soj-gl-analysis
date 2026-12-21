@@ -1,5 +1,6 @@
 "use client";
 
+import ClassLabel from "./ClassLabel";
 import { useOptimistic, useRef, useState, useTransition } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
@@ -183,10 +184,10 @@ export default function TeamConfig({
 
   return (
     <div className="flex flex-col gap-5">
-      <header>
+      <header className="landscape page-intro">
         <h1 className="text-xl font-semibold">陣容配置</h1>
         <p className="mt-1 text-sm text-ink2">
-          先建立主團與副職，再把我方玩家分到各團。主團必選、單選；副職可不選、選則單選（再點一次可取消）。設定會套用到所有場次的分團分析，也可在單場戰報內另做本場調整。
+          每位玩家需選一個主團，另可選一個副職，再點一次即可取消。配置套用至所有場次，也能在單場戰報中個別調整。
         </p>
       </header>
 
@@ -282,6 +283,7 @@ export default function TeamConfig({
               </Link>
             ))}
             <Dropdown
+              showClassIcons
               value={clsFilter}
               onChange={(next) => router.push(hrefWith({ cls: next }, 1))}
               className="w-32"
@@ -328,7 +330,7 @@ export default function TeamConfig({
           {error && <p className="text-sm text-bad">{error}</p>}
 
           <div className="overflow-x-auto rounded-xl border border-bdr bg-surface">
-            <table className="w-full text-sm">
+            <table className="roster w-full text-sm">
               <thead>
                 <tr className="border-b border-bdr text-left text-xs text-muted">
                   <th className="px-4 py-2.5 font-normal">
@@ -366,11 +368,12 @@ export default function TeamConfig({
                   return (
                     <tr key={r.name} className="border-b border-grid">
                       <td className="px-4 py-2 font-medium">{r.name}</td>
-                      <td className="px-3 py-2 text-ink2">{r.cls}</td>
+                      <td className="px-3 py-2 text-ink2"><ClassLabel name={r.cls} /></td>
                       <td className="px-3 py-2 text-right text-ink2 tabular-nums">
                         {r.matchCount}
                       </td>
                       <td className="px-3 py-2">
+                        <span className="role-label">主團</span>
                         {teamNames.length === 0 ? (
                           <span className="text-xs text-muted">
                             請先在上方新增主團
@@ -394,6 +397,7 @@ export default function TeamConfig({
                         )}
                       </td>
                       <td className="px-3 py-2">
+                        <span className="role-label">副職</span>
                         {subRoleNames.length === 0 ? (
                           <span className="text-xs text-muted">—</span>
                         ) : (

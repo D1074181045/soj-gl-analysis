@@ -2,6 +2,8 @@ import type { Metadata } from "next";
 import Link from "next/link";
 import "./globals.css";
 import { getCurrentUser } from "@/lib/auth";
+import Navigation from "@/components/Navigation";
+import { MountainMark } from "@/components/Icon";
 import AccountMenu from "@/components/AccountMenu";
 
 export const metadata: Metadata = {
@@ -15,30 +17,12 @@ export default async function RootLayout({ children }: LayoutProps<"/">) {
     <html lang="zh-Hant" className="h-full antialiased">
       <body className="min-h-full flex flex-col">
         <header className="border-b border-bdr bg-surface">
-          <nav className="mx-auto flex h-14 w-full max-w-6xl items-center gap-4 sm:gap-6 px-4">
-            <Link href={user ? "/dashboard" : "/login"} className="font-semibold shrink-0">
-              幫會聯賽戰報
+          <div className="site-width site-header">
+            <Link href={user ? "/dashboard" : "/login"} className="brand">
+              <MountainMark />幫會聯賽戰報
             </Link>
-            {user && (
-              <>
-                <Link
-                  href="/dashboard"
-                  className="text-sm text-ink2 hover:text-ink shrink-0"
-                >
-                  我的場次
-                </Link>
-                <Link href="/teams" className="text-sm text-ink2 hover:text-ink shrink-0">
-                  陣容配置
-                </Link>
-                <Link
-                  href="/players"
-                  className="text-sm text-ink2 hover:text-ink shrink-0"
-                >
-                  玩家跨場比較
-                </Link>
-              </>
-            )}
-            <div className="ml-auto flex items-center gap-4">
+            {user && <Navigation />}
+            <div className="ml-auto flex items-center gap-3">
               {user ? (
                 <AccountMenu username={user.username} />
               ) : (
@@ -55,9 +39,9 @@ export default async function RootLayout({ children }: LayoutProps<"/">) {
                 </>
               )}
             </div>
-          </nav>
+          </div>
         </header>
-        <main className="mx-auto w-full max-w-6xl flex-1 px-4 py-6">
+        <main className="site-width flex-1 py-5 sm:py-7">
           {children}
         </main>
       </body>

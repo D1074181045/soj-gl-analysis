@@ -46,8 +46,11 @@ export function fmtPct(ratio: number): string {
   return `${(ratio * 100).toFixed(1)}%`;
 }
 
-export function fmtDate(iso: string): string {
+export function fmtDate(iso: string, timeZone?: string): string {
   // SQLite datetime('now') 為 UTC，加上 Z 讓瀏覽器轉當地時間
   const d = new Date(iso.includes("T") ? iso : iso.replace(" ", "T") + "Z");
-  return d.toLocaleString("zh-TW", { dateStyle: "medium", timeStyle: "short" });
+  return d.toLocaleString("zh-TW", {
+    timeZone, year: "numeric", month: "2-digit", day: "2-digit",
+    hour: "2-digit", minute: "2-digit", hourCycle: "h23",
+  }).replace(/\s+/g, " ");
 }

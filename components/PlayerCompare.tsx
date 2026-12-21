@@ -1,5 +1,7 @@
 "use client";
 
+import LocalTime from "./LocalTime";
+import ClassLabel from "./ClassLabel";
 import { useMemo, useState } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
@@ -18,7 +20,7 @@ import type {
   PlayerListPage,
 } from "@/lib/data";
 import { totalKillsOf } from "@/lib/types";
-import { fmtAvg, fmtCompact, fmtDate, fmtInt, fmtKda, fmtKills } from "@/lib/format";
+import { fmtAvg, fmtCompact, fmtInt, fmtKda, fmtKills } from "@/lib/format";
 import Pagination, { buildPageHref } from "./Pagination";
 import { ChartTooltip, StatTile } from "./viz";
 
@@ -130,7 +132,7 @@ export default function PlayerCompare({
 
   return (
     <div className="flex flex-col gap-5">
-      <header>
+      <header className="landscape page-intro">
         <h1 className="text-xl font-semibold">玩家跨場比較</h1>
         <p className="mt-1 text-sm text-ink2">
           搜尋並選擇玩家，比較其在各場幫戰中的表現。
@@ -224,7 +226,7 @@ export default function PlayerCompare({
         <div className="min-w-0 flex-1">
           {!selected ? (
             <p className="rounded-xl border border-dashed border-baseline p-10 text-center text-sm text-muted">
-              請從左側選擇一位玩家
+              請從清單選擇一位玩家
             </p>
           ) : !detail ? (
             <p className="rounded-xl border border-dashed border-baseline p-10 text-center text-sm text-muted">
@@ -365,8 +367,8 @@ export default function PlayerCompare({
                             >
                               {e.matchTitle}
                             </Link>
-                            <span className="ml-2 text-xs text-muted">
-                              {fmtDate(e.playedAt ?? e.createdAt)}
+                            <span className="block text-xs text-muted">
+                              <LocalTime iso={e.playedAt ?? e.createdAt} />
                             </span>
                           </td>
                           <td className="py-2 pr-3 text-ink2">
@@ -381,7 +383,7 @@ export default function PlayerCompare({
                               {e.guildName}
                             </span>
                           </td>
-                          <td className="py-2 pr-3 text-ink2">{e.stats.cls}</td>
+                          <td className="py-2 pr-3 text-ink2"><ClassLabel name={e.stats.cls} /></td>
                           <td
                             className="py-2 pr-3 text-right"
                             title={

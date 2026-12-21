@@ -1,5 +1,6 @@
 "use client";
 
+import ClassLabel from "./ClassLabel";
 import { useEffect, useRef, useState } from "react";
 
 export interface DropdownOption {
@@ -11,11 +12,13 @@ export interface DropdownOption {
 export default function Dropdown({
   value,
   options,
+  showClassIcons = false,
   onChange,
   className = "",
 }: {
   value: string;
   options: DropdownOption[];
+  showClassIcons?: boolean;
   onChange: (value: string) => void;
   className?: string;
 }) {
@@ -40,6 +43,9 @@ export default function Dropdown({
 
   const current = options.find((o) => o.value === value) ?? options[0];
 
+  const label = (option: DropdownOption | undefined) =>
+    showClassIcons && option?.value ? <ClassLabel name={option.label} /> : option?.label;
+
   return (
     <div ref={rootRef} className={`relative ${className}`}>
       <button
@@ -49,7 +55,7 @@ export default function Dropdown({
         onClick={() => setOpen((o) => !o)}
         className="flex w-full items-center justify-between gap-2 rounded-md border border-bdr bg-surface px-3 py-1.5 text-sm text-ink hover:bg-wash cursor-pointer"
       >
-        <span className="truncate">{current?.label}</span>
+        <span className="truncate">{label(current)}</span>
         <svg
           width="10"
           height="6"
@@ -84,7 +90,7 @@ export default function Dropdown({
                   o.value === value ? "font-medium text-accent" : "text-ink"
                 }`}
               >
-                <span className="truncate">{o.label}</span>
+                <span className="truncate">{label(o)}</span>
                 {o.value === value && (
                   <svg width="12" height="10" viewBox="0 0 12 10" aria-hidden>
                     <path

@@ -13,8 +13,8 @@ export function SeriesLegend({
 }) {
   return (
     <div className="flex flex-wrap items-center gap-x-5 gap-y-1">
-      {items.map((it) => (
-        <span key={it.label} className="inline-flex items-center gap-1.5 text-sm text-ink2">
+      {items.map((it, i) => (
+        <span key={i} className="inline-flex items-center gap-1.5 text-sm text-ink2 wrap-anywhere">
           <span
             className="inline-block size-2.5 rounded-full"
             style={{ background: it.color }}

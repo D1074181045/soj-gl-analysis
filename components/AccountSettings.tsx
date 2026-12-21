@@ -1,5 +1,6 @@
 "use client";
 
+import LocalTime from "./LocalTime";
 import { useActionState, useState, useTransition } from "react";
 import type { AccountInfo } from "@/lib/data";
 import {
@@ -9,7 +10,7 @@ import {
   revokeOtherSessionsAction,
 } from "@/lib/actions";
 import type { ActionState } from "@/lib/actions";
-import { fmtDate, fmtInt } from "@/lib/format";
+import { fmtInt } from "@/lib/format";
 import { StatTile } from "./viz";
 
 function Feedback({ state }: { state: ActionState }) {
@@ -46,7 +47,7 @@ export default function AccountSettings({ info }: { info: AccountInfo }) {
 
   return (
     <div className="mx-auto flex w-full max-w-3xl flex-col gap-5">
-      <header>
+      <header className="landscape page-intro">
         <h1 className="text-xl font-semibold">帳號設定</h1>
         <p className="mt-1 text-sm text-ink2">
           檢視帳號資訊、修改帳號名稱或密碼，以及管理登入中的裝置。
@@ -56,14 +57,14 @@ export default function AccountSettings({ info }: { info: AccountInfo }) {
       <section className="rounded-xl border border-bdr bg-surface p-5">
         <h2 className="mb-3 font-semibold">帳號資訊</h2>
         <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">
-          <StatTile label="帳號名稱" value={info.username} />
+          <StatTile label="帳號名稱" value={<span className="wrap-anywhere">{info.username}</span>} />
           <StatTile label="已上傳場次" value={fmtInt(info.matchCount)} />
           <StatTile
             label="有效登入裝置"
             value={fmtInt(info.activeSessions)}
             sub="含目前裝置"
           />
-          <StatTile label="建立時間" value={fmtDate(info.createdAt).split(" ")[0]} />
+          <StatTile label="建立時間" value={<LocalTime iso={info.createdAt} dateOnly />} />
         </div>
       </section>
 
