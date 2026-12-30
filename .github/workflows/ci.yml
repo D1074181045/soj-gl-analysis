@@ -38,23 +38,29 @@ jobs:
       - name: Build & typecheck
         run: npm run build
 
-  build-and-push:
-    name: Build ARM64 Image & Push to GHCR
+  build:
+    name: Build & Push (${{ matrix.platform }})
     needs: verify
     if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
-    # 公開 Repo 使用 GitHub 原生 ARM64 runner，速度遠快於 QEMU 模擬；
-    # 若之後改為私人 Repo，可改回 ubuntu-latest 並加上 docker/setup-qemu-action@v3
-    runs-on: ubuntu-24.04-arm
+    # 公開 Repo 使用 GitHub 原生 AMD64 / ARM64 runner 平行建置，避開 QEMU 編譯 better-sqlite3 的耗時與不穩定；
+    # 若之後改為私人 Repo，可改回單一 ubuntu-latest 搭配 docker/setup-qemu-action@v3
+    runs-on: ${{ matrix.runner }}
     permissions:
       contents: read
       packages: write
-    outputs:
-      image: ${{ steps.meta.outputs.tags }}
-      repo_lower: ${{ steps.repo.outputs.value }}
-      digest: ${{ steps.build.outputs.digest }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - platform: linux/amd64
+            arch: amd64
+            runner: ubuntu-latest
+          - platform: linux/arm64
+            arch: arm64
+            runner: ubuntu-24.04-arm
     steps:
       - name: Checkout
-        uses: actions/checkout@v4
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
       - name: Lowercase repository name
         id: repo
@@ -75,25 +81,120 @@ jobs:
         uses: docker/metadata-action@v5
         with:
           images: ghcr.io/${{ steps.repo.outputs.value }}
-          tags: |
-            type=raw,value=latest
-            type=sha,prefix=sha-
 
-      - name: Build and push linux/arm64 image
+      - name: Build and push ${{ matrix.platform }} image by digest
         id: build
         uses: docker/build-push-action@v6
         with:
           context: .
-          platforms: linux/arm64
-          push: true
-          tags: ${{ steps.meta.outputs.tags }}
+          platforms: ${{ matrix.platform }}
           labels: ${{ steps.meta.outputs.labels }}
-          cache-from: type=gha
-          cache-to: type=gha,mode=max
+          outputs: type=image,name=ghcr.io/${{ steps.repo.outputs.value }},push-by-digest=true,name-canonical=true,push=true
+          cache-from: type=gha,scope=${{ matrix.arch }}
+          cache-to: type=gha,mode=max,scope=${{ matrix.arch }}
+
+      - name: Export digest
+        env:
+          IMAGE_DIGEST: ${{ steps.build.outputs.digest }}
+        run: |
+          set -euo pipefail
+          if [ -z "$IMAGE_DIGEST" ]; then
+            echo "::error::docker/build-push-action 未輸出映像 digest"
+            exit 1
+          fi
+          mkdir -p /tmp/digests
+          touch "/tmp/digests/${IMAGE_DIGEST#sha256:}"
+
+      - name: Upload digest
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: digests-${{ matrix.arch }}
+          path: /tmp/digests/*
+          if-no-files-found: error
+          retention-days: 1
+
+  merge:
+    name: Merge Multi-Arch Manifest
+    needs: build
+    if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      packages: write
+    outputs:
+      image: ${{ steps.meta.outputs.tags }}
+      repo_lower: ${{ steps.repo.outputs.value }}
+      digest: ${{ steps.merge.outputs.digest }}
+    steps:
+      - name: Lowercase repository name
+        id: repo
+        run: echo "value=${GITHUB_REPOSITORY,,}" >> "$GITHUB_OUTPUT"
+
+      - name: Download digests
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          path: /tmp/digests
+          pattern: digests-*
+          merge-multiple: true
+
+      - name: Setup Docker Buildx
+        uses: docker/setup-buildx-action@v3
+
+      - name: Log in to GitHub Container Registry
+        uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Extract Docker metadata
+        id: meta
+        uses: docker/metadata-action@v5
+        with:
+          images: ghcr.io/${{ steps.repo.outputs.value }}
+          tags: |
+            type=raw,value=latest
+            type=sha,prefix=sha-
+
+      - name: Create and push multi-arch manifest
+        id: merge
+        env:
+          REPO_LOWER: ${{ steps.repo.outputs.value }}
+          DOCKER_METADATA_OUTPUT_JSON: ${{ steps.meta.outputs.json }}
+        run: |
+          set -euo pipefail
+          shopt -s nullglob
+          mapfile -t TAG_ARGS < <(jq -r '.tags[] | "-t", .' <<< "$DOCKER_METADATA_OUTPUT_JSON")
+          SOURCES=()
+          for f in /tmp/digests/*; do
+            SOURCES+=("ghcr.io/${REPO_LOWER}@sha256:$(basename "$f")")
+          done
+          if [ "${#SOURCES[@]}" -ne 2 ]; then
+            echo "::error::預期收到 2 份架構 digest（amd64 / arm64），實際收到 ${#SOURCES[@]} 份"
+            exit 1
+          fi
+
+          docker buildx imagetools create \
+            --metadata-file /tmp/merge-metadata.json \
+            "${TAG_ARGS[@]}" \
+            "${SOURCES[@]}"
+
+          SHA_TAG="$(jq -r '.tags[] | select(contains(":sha-"))' <<< "$DOCKER_METADATA_OUTPUT_JSON" | head -n 1)"
+          DIGEST="$(jq -r '."containerimage.digest" // empty' /tmp/merge-metadata.json 2>/dev/null || true)"
+          if [ -z "$DIGEST" ]; then
+            DIGEST="$(docker buildx imagetools inspect "$SHA_TAG" --format '{{.Manifest.Digest}}')"
+          fi
+          if [ -z "$DIGEST" ]; then
+            echo "::error::無法取得合併後的多架構映像 digest"
+            exit 1
+          fi
+
+          echo "digest=${DIGEST}" >> "$GITHUB_OUTPUT"
+          docker buildx imagetools inspect "$SHA_TAG"
 
   deploy:
     name: Deploy to Oracle Cloud (OCI)
-    needs: build-and-push
+    needs: merge
     if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
     permissions:
@@ -114,7 +215,7 @@ jobs:
               echo "::error::缺少部署 Secret（OCI_HOST / OCI_USER / OCI_SSH_KEY），請先於 GitHub Repository Secrets 設定。"
               exit 1
             fi
-            echo "::notice::尚未設定 OCI_HOST / OCI_USER / OCI_SSH_KEY，已跳過 SSH 部署（ARM64 映像已推送至 GHCR）。"
+            echo "::notice::尚未設定 OCI_HOST / OCI_USER / OCI_SSH_KEY，已跳過 SSH 部署（多架構映像已推送至 GHCR）。"
             echo "ready=false" >> "$GITHUB_OUTPUT"
           else
             echo "ready=true" >> "$GITHUB_OUTPUT"
@@ -130,7 +231,7 @@ jobs:
           OCI_DEPLOY_PATH: ${{ secrets.OCI_DEPLOY_PATH }}
           GHCR_USER: ${{ github.actor }}
           GHCR_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          APP_IMAGE: ghcr.io/${{ needs.build-and-push.outputs.repo_lower }}:latest
+          APP_IMAGE: ghcr.io/${{ needs.merge.outputs.repo_lower }}:latest
         run: |
           set -euo pipefail
           PORT="${OCI_SSH_PORT:-22}"
@@ -199,40 +300,43 @@ jobs:
             "${OCI_USER}@${OCI_HOST}" "bash -s"
 
   scan-image:
-    name: Trivy Image Scan
-    needs: build-and-push
+    name: Trivy Image Scan (${{ matrix.arch }})
+    needs: merge
     if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
     permissions:
       contents: read
       packages: read
       security-events: write
+    strategy:
+      fail-fast: false
+      matrix:
+        arch: [amd64, arm64]
     steps:
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
-      - name: Run Trivy image scan
+      - name: Run Trivy image scan (${{ matrix.arch }})
         uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
         env:
-          # build-and-push 僅建置 linux/arm64 映像（附帶 Buildx provenance index），
-          # 在 amd64 runner 上需指定平台才能正確解析遠端 manifest
-          TRIVY_PLATFORM: linux/arm64
+          # 從多架構 OCI index 明確指定掃描的目標架構
+          TRIVY_PLATFORM: linux/${{ matrix.arch }}
           TRIVY_USERNAME: ${{ github.actor }}
           TRIVY_PASSWORD: ${{ secrets.GITHUB_TOKEN }}
         with:
           version: "v0.77.0"
           scan-type: "image"
-          image-ref: ghcr.io/${{ needs.build-and-push.outputs.repo_lower }}@${{ needs.build-and-push.outputs.digest }}
+          image-ref: ghcr.io/${{ needs.merge.outputs.repo_lower }}@${{ needs.merge.outputs.digest }}
           vuln-type: "os,library"
           severity: "CRITICAL,HIGH"
           limit-severities-for-sarif: "true"
           format: "sarif"
-          output: "trivy-image.sarif"
+          output: "trivy-image-${{ matrix.arch }}.sarif"
           cache-dir: "${{ runner.temp }}/trivy-cache"
           exit-code: "0"
 
       - name: Upload SARIF to GitHub Security
         uses: github/codeql-action/upload-sarif@536ab0cf61cdc964bbc218ac93b5274e7c297b2c # v4.39.7
         with:
-          sarif_file: "trivy-image.sarif"
-          category: "trivy-image"
+          sarif_file: "trivy-image-${{ matrix.arch }}.sarif"
+          category: "trivy-image-${{ matrix.arch }}"
