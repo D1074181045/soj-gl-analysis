@@ -3,7 +3,7 @@
 import LocalTime from "./LocalTime";
 import Link from "next/link";
 import { Icon } from "./Icon";
-import ClassLabel from "./ClassLabel";
+import ClassLabel, { useClasses } from "./ClassLabel";
 import { useMemo, useState, useTransition } from "react";
 import {
   Bar,
@@ -373,11 +373,12 @@ function ClassTab({
   );
   const metricLabel = classMetrics.find((m) => m.key === metric)!.label;
 
+  const { compare } = useClasses();
   const classes = useMemo(() => {
     const set = new Set<string>();
     for (const p of [...match.ally, ...match.enemy]) set.add(p.cls);
-    return [...set].sort();
-  }, [match]);
+    return [...set].sort(compare);
+  }, [match, compare]);
 
   const chartData = useMemo(
     () =>
@@ -633,9 +634,10 @@ function PlayersTab({
   const team = side === 0 ? match.ally : match.enemy;
   const guildName = side === 0 ? match.allyName : match.enemyName;
 
+  const { compare } = useClasses();
   const classes = useMemo(
-    () => [...new Set(team.map((p) => p.cls))].sort(),
-    [team]
+    () => [...new Set(team.map((p) => p.cls))].sort(compare),
+    [team, compare]
   );
 
   const rows = useMemo(() => {

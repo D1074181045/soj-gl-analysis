@@ -1,6 +1,6 @@
 "use client";
 
-import ClassLabel from "./ClassLabel";
+import ClassLabel, { useClasses } from "./ClassLabel";
 import { useEffect, useMemo, useState } from "react";
 import type { PlayerStats, TeamMap } from "@/lib/types";
 import { hasSpringData, metricAppliesToClass, teamLabel, totalKillsOf } from "@/lib/types";
@@ -18,7 +18,7 @@ const CONTRIB_METRICS: { key: keyof PlayerStats; label: string }[] = [
   { key: "resources", label: "資源" },
 ];
 
-// 與同職業平均比較：化羽/焚骨依職業顯示（素問/潮光=化羽清泉、九靈=焚骨）
+// 與同職業平均比較：依職業設定顯示化羽/清泉或焚骨
 const VS_CLASS_METRICS: { key: keyof PlayerStats; label: string }[] = [
   { key: "kills", label: "擊敗" },
   { key: "deaths", label: "重傷" },
@@ -73,6 +73,7 @@ export default function PlayerDetailModal({
   teamNames?: string[];
   onClose: () => void;
 }) {
+  const classIndex = useClasses();
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => e.key === "Escape" && onClose();
     window.addEventListener("keydown", onKey);
@@ -117,7 +118,7 @@ export default function PlayerDetailModal({
 
   const vsClass = useMemo(() => {
     return VS_CLASS_METRICS.filter(({ key }) =>
-      metricAppliesToClass(key as string, player.cls)
+      metricAppliesToClass(key, player.cls, classIndex)
     ).map(({ key, label }) => {
       const value = numOf(player, key);
       const avg =
@@ -125,7 +126,7 @@ export default function PlayerDetailModal({
         Math.max(classmates.length, 1);
       return { key, label: key === "kills" ? killsLabel : label, value, avg };
     });
-  }, [killsLabel, player, classmates]);
+  }, [killsLabel, player, classmates, classIndex]);
 
   const enemyClassmates = useMemo(
     () => opponents.filter((p) => p.cls === player.cls),
@@ -134,7 +135,7 @@ export default function PlayerDetailModal({
 
   const vsEnemy = useMemo(() => {
     return VS_ENEMY_METRICS.filter(({ key }) =>
-      metricAppliesToClass(key as string, player.cls)
+      metricAppliesToClass(key, player.cls, classIndex)
     ).map(({ key, label, fmt }) => {
       const value = numOf(player, key);
       const avg =
@@ -148,7 +149,7 @@ export default function PlayerDetailModal({
         avg,
       };
     });
-  }, [killsLabel, player, enemyClassmates]);
+  }, [killsLabel, player, enemyClassmates, classIndex]);
 
   // 本人長條用自己陣營的顏色，對方平均用另一方顏色
   const ownColor = sideLabel === "我方" ? ALLY_COLOR : ENEMY_COLOR;
@@ -186,7 +187,7 @@ export default function PlayerDetailModal({
       { key: "burn", label: "焚骨" },
     ];
     return metrics
-      .filter(({ key }) => metricAppliesToClass(key as string, player.cls))
+      .filter(({ key }) => metricAppliesToClass(key, player.cls, classIndex))
       .map(({ key, label }) => {
         const classSpecific = key === "purify" || key === "burn";
         const peers = classSpecific
@@ -207,9 +208,9 @@ export default function PlayerDetailModal({
         };
       })
       .filter((c) => c.teamTotal > 0);
-  }, [assignment, contribMetrics, player, mates]);
+  }, [assignment, contribMetrics, player, mates, classIndex]);
 
-  // 與各團對比：素問/潮光多化羽/清泉、九靈多焚骨
+  // 與各團對比：依職業設定顯示專屬指標
   const TEAM_COMPARE_METRICS: { key: keyof PlayerStats; label: string; fmt: (n: number) => string }[] = ([
     { key: "playerDamage", label: "對玩家傷害", fmt: fmtCompact },
     { key: "buildingDamage", label: "對建築傷害", fmt: fmtCompact },
@@ -220,7 +221,7 @@ export default function PlayerDetailModal({
     { key: "purify", label: "化羽/清泉", fmt: fmtInt },
     { key: "burn", label: "焚骨", fmt: fmtInt },
   ] as { key: keyof PlayerStats; label: string; fmt: (n: number) => string }[]).filter(
-    (m) => metricAppliesToClass(m.key as string, player.cls)
+    (m) => metricAppliesToClass(m.key, player.cls, classIndex)
   );
   const teamMetricDef =
     TEAM_COMPARE_METRICS.find((m) => m.key === teamMetric) ?? TEAM_COMPARE_METRICS[0];

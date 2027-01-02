@@ -95,6 +95,14 @@ afterAll(async () => {
 });
 
 describe("db helpers and legacy schema migration", () => {
+  it("preserves legacy accounts as active members and defaults to open registration", async () => {
+    const users = await dbModule.db.selectFrom("users").select(["role", "disabled"]).execute();
+    expect(users).toEqual(Array(2).fill({ role: "user", disabled: 0 }));
+    expect(await dbModule.getSiteSettings()).toMatchObject({
+      registration: 1, maintenance: 0, upload_mb: 5, match_limit: 0,
+    });
+  });
+
   it("normalizes timestamps with toIso", () => {
     expect(dbModule.toIso(null)).toBe("");
     expect(dbModule.toIso(undefined)).toBe("");

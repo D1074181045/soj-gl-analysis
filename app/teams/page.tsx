@@ -1,3 +1,4 @@
+import ClassScope from "@/components/ClassScope";
 import { redirect } from "next/navigation";
 import TeamConfig from "@/components/TeamConfig";
 import {
@@ -97,15 +98,17 @@ export default async function TeamsPage({
   }
 
   return (
-    <TeamConfig
-      rosterPage={rosterPage}
-      teams={userTeams}
-      subRoles={userSubRoles}
-      teamFilter={teamFilter}
-      clsFilter={clsFilter}
-      search={search}
-      sortKey={sortKey}
-      sortDesc={sortDesc}
-    />
+    <ClassScope>
+      <TeamConfig
+        rosterPage={rosterPage}
+        teams={userTeams}
+        subRoles={userSubRoles}
+        teamFilter={teamFilter}
+        clsFilter={clsFilter}
+        search={search}
+        sortKey={sortKey}
+        sortDesc={sortDesc}
+      />
+    </ClassScope>
   );
 }

@@ -1,6 +1,9 @@
 import { Kysely, sql } from "kysely";
-import type { ColumnDefinitionBuilder, Generated } from "kysely";
+import type { ColumnDefinitionBuilder, Generated, Transaction } from "kysely";
 import { MysqlDialect, PostgresDialect, SqliteDialect } from "kysely";
+import BetterSqlite3 from "better-sqlite3";
+import { createPool } from "mysql2";
+import pg from "pg";
 import crypto from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
@@ -11,7 +14,29 @@ export function newPublicId(): string {
 }
 
 // ===== 資料表型別（Kysely）=====
+export type Role = "user" | "admin" | "superadmin";
+
+interface SiteSettingsTable {
+  id: number;
+  registration: Generated<number>;
+  maintenance: Generated<number>;
+  upload_mb: Generated<number>;
+  match_limit: Generated<number>;
+  version: Generated<number>;
+}
+
+interface AdminLogTable {
+  id: Generated<number>;
+  actor: string;
+  operation: string;
+  target: string;
+  reason: string;
+  created_at: Generated<Date | string>;
+}
+
 export interface UsersTable {
+  role: Generated<Role>;
+  disabled: Generated<number>;
   id: Generated<number>;
   username: string;
   password_hash: string;
@@ -85,8 +110,25 @@ export interface SchemaMetaTable {
   value: string;
 }
 
+// 只儲存新增職業及被修改的內建職業，避免部署時蓋掉站長的設定。
+interface ClassSettingsTable {
+  class_key: string;
+  name: string;
+  aliases: string;
+  metric: "none" | "purify" | "burn";
+  position: number;
+  enabled: number;
+  icon_id: string | null;
+  icon_webp: string | null;
+  version: number;
+}
+
 export interface Database {
+  class_settings: ClassSettingsTable;
   users: UsersTable;
+  site_settings: SiteSettingsTable;
+  admin_log: AdminLogTable;
+  password_resets: { user_id: number; digest: string; expires_at: number };
   sessions: SessionsTable;
   matches: MatchesTable;
   players: PlayersTable;
@@ -118,9 +160,7 @@ function requireUrl(): string {
 
 function createDb(): Kysely<Database> {
   if (DIALECT === "sqlite") {
-    // eslint-disable-next-line @typescript-eslint/no-require-imports
-    const BetterSqlite3 = require("better-sqlite3") as typeof import("better-sqlite3");
-    const file = process.env.DATABASE_URL ?? path.join(process.cwd(), "data", "app.db");
+    const file = process.env.DATABASE_URL || path.join(process.cwd(), "data", "app.db");
     fs.mkdirSync(path.dirname(file), { recursive: true });
     const sqlite = new BetterSqlite3(file, { timeout: 10000 });
     try {
@@ -132,18 +172,14 @@ function createDb(): Kysely<Database> {
     return new Kysely<Database>({ dialect: new SqliteDialect({ database: sqlite }) });
   }
   if (DIALECT === "mysql") {
-    // eslint-disable-next-line @typescript-eslint/no-require-imports
-    const { createPool } = require("mysql2") as typeof import("mysql2");
     return new Kysely<Database>({
       dialect: new MysqlDialect({
         pool: createPool({ uri: requireUrl(), connectionLimit: 10 }),
       }),
     });
   }
-  // eslint-disable-next-line @typescript-eslint/no-require-imports
-  const { Pool } = require("pg") as typeof import("pg");
   return new Kysely<Database>({
-    dialect: new PostgresDialect({ pool: new Pool({ connectionString: requireUrl(), max: 10 }) }),
+    dialect: new PostgresDialect({ pool: new pg.Pool({ connectionString: requireUrl(), max: 10 }) }),
   });
 }
 
@@ -254,15 +290,67 @@ async function ensureMatchEditColumns(): Promise<void> {
   }
 }
 
+async function ensureAdminSchema() {
+  const tables = await db.introspection.getTables();
+  const columns = tables.find(t => t.name === "users")?.columns ?? [];
+  if (!columns.some(c => c.name === "role")) {
+    await db.schema.alterTable("users")
+      .addColumn("role", "varchar(16)", c => c.notNull().defaultTo("user")).execute();
+  }
+  if (!columns.some(c => c.name === "disabled")) {
+    await db.schema.alterTable("users")
+      .addColumn("disabled", "integer", c => c.notNull().defaultTo(0)).execute();
+  }
+  await db.schema.createTable("site_settings").ifNotExists()
+    .addColumn("id", "integer", c => c.primaryKey())
+    .addColumn("registration", "integer", c => c.notNull().defaultTo(1))
+    .addColumn("maintenance", "integer", c => c.notNull().defaultTo(0))
+    .addColumn("upload_mb", "integer", c => c.notNull().defaultTo(5))
+    .addColumn("match_limit", "integer", c => c.notNull().defaultTo(0))
+    .addColumn("version", "integer", c => c.notNull().defaultTo(0))
+    .execute();
+  const settings = db.insertInto("site_settings").values({ id: 1 });
+  if (DIALECT === "mysql") await settings.ignore().execute();
+  else await settings.onConflict(oc => oc.column("id").doNothing()).execute();
+
+  // 帳號改名或刪除後仍保留操作當下的名稱。
+  await db.schema.createTable("admin_log").ifNotExists()
+    .addColumn("id", pkType(), pkCol)
+    .addColumn("actor", nameText(), c => c.notNull())
+    .addColumn("operation", nameText(), c => c.notNull())
+    .addColumn("target", "text", c => c.notNull())
+    .addColumn("reason", "text", c => c.notNull())
+    .addColumn("created_at", timestampType(), c => c.notNull().defaultTo(nowDefault()))
+    .execute();
+  await db.schema.createTable("class_settings").ifNotExists()
+    .addColumn("class_key", keyText(), c => c.primaryKey())
+    .addColumn("name", nameText(), c => c.notNull())
+    .addColumn("aliases", "text", c => c.notNull())
+    .addColumn("metric", "varchar(16)", c => c.notNull())
+    .addColumn("position", "integer", c => c.notNull())
+    .addColumn("enabled", "integer", c => c.notNull())
+    .addColumn("icon_id", keyText(), c => c.unique())
+    .addColumn("icon_webp", "text")
+    .addColumn("version", "integer", c => c.notNull()).execute();
+  await db.schema.createTable("password_resets").ifNotExists()
+    .addColumn("user_id", "integer", c => c.primaryKey().references("users.id").onDelete("cascade"))
+    .addColumn("digest", keyText(), c => c.notNull().unique())
+    .addColumn("expires_at", "bigint", c => c.notNull()).execute();
+}
+
 async function ensureSchema(): Promise<void> {
   await db.schema
     .createTable("users")
     .ifNotExists()
     .addColumn("id", pkType(), pkCol)
     .addColumn("username", keyText(), (c) => c.notNull().unique())
+    .addColumn("role", "varchar(16)", c => c.notNull().defaultTo("user"))
+    .addColumn("disabled", "integer", c => c.notNull().defaultTo(0))
     .addColumn("password_hash", sql`text`, (c) => c.notNull())
     .addColumn("created_at", timestampType(), (c) => c.notNull().defaultTo(nowDefault()))
     .execute();
+
+  await ensureAdminSchema();
 
   await db.schema
     .createTable("sessions")
@@ -471,6 +559,21 @@ export function toIso(v: Date | string | null | undefined): string {
 export function toDbTimestamp(d: Date): string {
   if (DIALECT === "postgres") return d.toISOString();
   return d.toISOString().slice(0, 19).replace("T", " ");
+}
+
+// SQLite 先取得寫入鎖，MySQL / PostgreSQL 只鎖該帳號。跨登入、配額和管理流程共用。
+export async function lockAccount(tx: Transaction<Database>, id: number) {
+  await ready();
+  const query = tx.selectFrom("users").select(["id", "username", "role", "disabled", "password_hash"])
+    .where("id", "=", id);
+  if (DIALECT !== "sqlite") return query.forUpdate().executeTakeFirst();
+  await tx.updateTable("users").set(eb => ({ disabled: eb.ref("disabled") })).where("id", "=", id).execute();
+  return query.executeTakeFirst();
+}
+
+export async function getSiteSettings() {
+  await ready();
+  return db.selectFrom("site_settings").selectAll().where("id", "=", 1).executeTakeFirstOrThrow();
 }
 
 export default db;

@@ -4,6 +4,7 @@
   "private": true,
   "scripts": {
     "dev": "next dev",
+    "admin:init": "node --experimental-strip-types lib/bootstrap-admin.mjs",
     "build": "next build",
     "start": "next start",
     "lint": "eslint",
@@ -19,7 +20,8 @@
     "pg": "^8.23.0",
     "react": "19.2.9",
     "react-dom": "19.2.9",
-    "recharts": "^3.10.1"
+    "recharts": "^3.10.1",
+    "sharp": "^0.35.6"
   },
   "devDependencies": {
     "@tailwindcss/postcss": "^4",

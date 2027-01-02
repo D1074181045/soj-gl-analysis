@@ -6,7 +6,7 @@ import Navigation from "./Navigation";
 import Link from "next/link";
 import { logoutAction } from "@/lib/actions";
 
-export default function AccountMenu({ username }: { username: string }) {
+export default function AccountMenu({ username, admin }: { username: string; admin: boolean }) {
   const [open, setOpen] = useState(false);
   const rootRef = useRef<HTMLDivElement>(null);
 
@@ -64,6 +64,12 @@ export default function AccountMenu({ username }: { username: string }) {
             <p className="truncate px-3.5 py-2 text-sm font-semibold">{username}</p>
             <Navigation onNavigate={() => setOpen(false)} />
           </div>
+          {admin && (
+            <Link href="/admin" onClick={() => setOpen(false)}
+              className="block px-3.5 py-2 text-sm text-accent hover:bg-wash">
+              管理後台
+            </Link>
+          )}
           <Link
             href="/settings"
             onClick={() => setOpen(false)}

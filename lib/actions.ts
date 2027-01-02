@@ -8,6 +8,8 @@ import { sql } from "kysely";
 import type { ExpressionBuilder } from "kysely";
 import db, {
   DIALECT,
+  getSiteSettings,
+  lockAccount,
   insertReturningId,
   newPublicId,
   ready,
@@ -23,6 +25,7 @@ import {
   getCurrentUser,
   getSessionToken,
 } from "./auth";
+import { isAdmin } from "./admin-policy";
 import { decodeCsv, parseGuildWarCsv } from "./parse";
 import { getUserSubRoles, getUserTeams } from "./data";
 import { UNASSIGNED_LABEL } from "./types";
@@ -46,7 +49,8 @@ export async function registerAction(
   if (password.length < 6) {
     return { error: "密碼至少需要 6 個字元" };
   }
-  await ready();
+  const settings = await getSiteSettings();
+  if (settings.maintenance || !settings.registration) return { error: "目前暫停註冊" };
   const exists = await db
     .selectFrom("users")
     .select("id")
@@ -57,7 +61,7 @@ export async function registerAction(
   const userId = await insertReturningId("users", { username, password_hash: hash });
   await seedDefaultTeams(userId);
   await seedDefaultSubRoles(userId);
-  await createSession(userId);
+  if (!await createSession(userId, hash, "user")) return { error: "請重新登入" };
   redirect("/dashboard");
 }
 
@@ -70,13 +74,16 @@ export async function loginAction(
   await ready();
   const row = await db
     .selectFrom("users")
-    .select(["id", "password_hash as hash"])
+    .select(["id", "password_hash as hash", "role", "disabled"])
     .where("username", "=", username)
     .executeTakeFirst();
-  if (!row || !bcrypt.compareSync(password, row.hash)) {
+  if (!row || row.disabled || !bcrypt.compareSync(password, row.hash)) {
     return { error: "帳號或密碼錯誤" };
   }
-  await createSession(row.id);
+  if (!isAdmin(row.role) && (await getSiteSettings()).maintenance) {
+    return { error: "網站維護中，請稍後再試" };
+  }
+  if (!await createSession(row.id, row.hash, row.role)) return { error: "請重新登入" };
   redirect("/dashboard");
 }
 
@@ -150,11 +157,15 @@ export async function changePasswordAction(
   }
 
   const nextHash = bcrypt.hashSync(newPassword, 10);
-  await db
-    .updateTable("users")
-    .set({ password_hash: nextHash })
-    .where("id", "=", user.id)
-    .execute();
+  const changed = await db.transaction().execute(async trx => {
+    const result = await trx.updateTable("users").set({ password_hash: nextHash })
+      .where("id", "=", user.id).where("password_hash", "=", row.password_hash)
+      .where("disabled", "=", 0).executeTakeFirst();
+    if (!Number(result.numUpdatedRows)) return false;
+    await trx.deleteFrom("password_resets").where("user_id", "=", user.id).execute();
+    return true;
+  });
+  if (!changed) return { error: "帳號狀態已變更，請重新登入" };
 
   // 修改密碼後自動登出其他裝置，僅保留目前登入裝置
   const currentToken = await getSessionToken();
@@ -238,9 +249,16 @@ export async function deleteAccountAction(
     return { error: "密碼錯誤" };
   }
 
-  await db.deleteFrom("users").where("id", "=", user.id).execute();
+  const deleted = await db.deleteFrom("users").where("id", "=", user.id)
+    .where("role", "=", "user").where("disabled", "=", 0).executeTakeFirst();
+  if (!Number(deleted.numDeletedRows)) return { error: "管理帳號或已停用帳號無法自行刪除" };
   await clearSessionCookie();
   redirect("/login");
+}
+
+async function uploadError(file: File) {
+  const { upload_mb } = await getSiteSettings();
+  if (file.size > upload_mb * 1024 * 1024) return { error: `檔案過大（上限 ${upload_mb}MB）` };
 }
 
 export async function uploadMatchAction(
@@ -254,9 +272,8 @@ export async function uploadMatchAction(
   if (!(file instanceof File) || file.size === 0) {
     return { error: "請選擇要上傳的 CSV 檔案" };
   }
-  if (file.size > 5 * 1024 * 1024) {
-    return { error: "檔案過大（上限 5MB）" };
-  }
+  const error = await uploadError(file);
+  if (error) return error;
 
   let parsed;
   try {
@@ -272,7 +289,17 @@ export async function uploadMatchAction(
 
   await ready();
   const publicId = newPublicId();
-  await db.transaction().execute(async (trx) => {
+  const failure = await db.transaction().execute(async (trx) => {
+    // 序列化同帳號並行上傳，避免多個請求同時通過配額。
+    const account = await lockAccount(trx, user.id);
+    if (!account || account.disabled) return { error: "帳號已失效" };
+    const { match_limit } = await trx.selectFrom("site_settings").select("match_limit")
+      .where("id", "=", 1).executeTakeFirstOrThrow();
+    if (match_limit) {
+      const count = await trx.selectFrom("matches").select(eb => eb.fn.countAll().as("total"))
+        .where("user_id", "=", user.id).executeTakeFirstOrThrow();
+      if (Number(count.total) >= match_limit) return { error: `已達每帳號 ${match_limit} 場的上限` };
+    }
     // 取得自增 id：Postgres 用 RETURNING，其餘用 insertId
     const insert = trx.insertInto("matches").values({
       public_id: publicId,
@@ -317,6 +344,7 @@ export async function uploadMatchAction(
     }
   });
 
+  if (failure) return failure;
   revalidatePath("/dashboard");
   redirect(`/match/${publicId}`);
 }
@@ -350,7 +378,11 @@ export async function enableShareAction(formData: FormData): Promise<void> {
   const publicId = String(formData.get("id") ?? "");
   const id = await requireOwnedMatch(user.id, publicId);
   const token = crypto.randomBytes(16).toString("base64url");
-  await db.updateTable("matches").set({ share_token: token }).where("id", "=", id).execute();
+  await db.transaction().execute(async trx => {
+    const account = await lockAccount(trx, user.id);
+    if (!account || account.disabled) return;
+    await trx.updateTable("matches").set({ share_token: token }).where("id", "=", id).execute();
+  });
   revalidatePath("/dashboard");
   revalidatePath(`/match/${publicId}`);
 }
@@ -399,9 +431,8 @@ export async function updateMatchAction(
   let parsedCsv = null;
   const file = formData.get("file");
   if (file instanceof File && file.size > 0) {
-    if (file.size > 5 * 1024 * 1024) {
-      return { error: "檔案過大（上限 5MB）" };
-    }
+    const error = await uploadError(file);
+    if (error) return error;
     try {
       const buf = Buffer.from(await file.arrayBuffer());
       parsedCsv = parseGuildWarCsv(decodeCsv(buf));

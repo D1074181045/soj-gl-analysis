@@ -1,6 +1,6 @@
 "use client";
 
-import ClassLabel from "./ClassLabel";
+import ClassLabel, { useClasses } from "./ClassLabel";
 import { useOptimistic, useRef, useState, useTransition } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
@@ -76,6 +76,7 @@ export default function TeamConfig({
   sortDesc: boolean;
 }) {
   const router = useRouter();
+  const { compare } = useClasses();
   const [error, setError] = useState<string | null>(null);
   const [isPending, startTransition] = useTransition();
 
@@ -289,7 +290,7 @@ export default function TeamConfig({
               className="w-32"
               options={[
                 { value: "", label: "全部職業" },
-                ...rosterPage.classes.map((c) => ({ value: c, label: c })),
+                ...[...rosterPage.classes].sort(compare).map((c) => ({ value: c, label: c })),
               ]}
             />
             <form

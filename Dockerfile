@@ -42,6 +42,10 @@ COPY --from=builder --chown=nextjs:nodejs /app/.next/standalone ./
 COPY --from=builder --chown=nextjs:nodejs /app/.next/static ./.next/static
 COPY --from=builder --chown=nextjs:nodejs /app/public ./public
 
+# 容器內的站長初始化指令共用應用程式資料庫與遷移。
+COPY --from=builder /app/lib/db.ts /app/lib/bootstrap-admin.mjs ./lib/
+COPY --from=builder /app/node_modules/kysely ./node_modules/kysely
+
 # SQLite 資料目錄（使用 SQLite 時再由 compose 或 docker run -v 掛載持久化，避免 MySQL/PG 產生匿名 volume）
 RUN mkdir -p /app/data && chown nextjs:nodejs /app/data
 

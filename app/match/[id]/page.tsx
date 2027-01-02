@@ -1,3 +1,4 @@
+import ClassScope from "@/components/ClassScope";
 import { notFound, redirect } from "next/navigation";
 import MatchView from "@/components/MatchView";
 import { getCurrentUser } from "@/lib/auth";
@@ -25,12 +26,14 @@ export default async function MatchPage(props: PageProps<"/match/[id]">) {
   const subRoleNames = userSubRoles.map((s) => s.name);
 
   return (
-    <MatchView
-      match={match}
-      teams={teams}
-      matchTeams={matchTeams}
-      teamNames={teamNames}
-      subRoleNames={subRoleNames}
-    />
+    <ClassScope>
+      <MatchView
+        match={match}
+        teams={teams}
+        matchTeams={matchTeams}
+        teamNames={teamNames}
+        subRoleNames={subRoleNames}
+      />
+    </ClassScope>
   );
 }

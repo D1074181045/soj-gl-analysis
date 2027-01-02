@@ -1,3 +1,5 @@
+import { defaultIndex } from "./classIcons";
+
 export interface PlayerStats {
   id?: number;
   name: string;
@@ -69,11 +71,9 @@ export function totalKillsOf(
   return p.kills + (p.springConsumed ?? 0);
 }
 
-// 職業專屬指標：化羽/清泉僅素問與潮光有意義，焚骨僅九靈
-export function metricAppliesToClass(key: string, cls: string): boolean {
-  if (key === "purify") return cls === "素問" || cls === "潮光";
-  if (key === "burn") return cls === "九靈";
-  return true;
+// 只有同職業比較使用專屬指標，未設定的職業仍顯示通用指標。
+export function metricAppliesToClass(key: string, cls: string, index = defaultIndex): boolean {
+  return (key !== "purify" && key !== "burn") || index.find(cls)?.metric === key;
 }
 
 // 分團：主團與副職皆由使用者自訂（每人各自的清單；預設主團進攻/機動/防守、預設副職保鑣/扛拆/空拆）

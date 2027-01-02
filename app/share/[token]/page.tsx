@@ -1,3 +1,4 @@
+import ClassScope from "@/components/ClassScope";
 import { notFound } from "next/navigation";
 import MatchView from "@/components/MatchView";
 import {
@@ -21,13 +22,15 @@ export default async function SharePage(props: PageProps<"/share/[token]">) {
   const teamNames = userTeams.map((t) => t.name);
   const subRoleNames = userSubRoles.map((s) => s.name);
   return (
-    <MatchView
-      match={match}
-      teams={teams}
-      matchTeams={matchTeams}
-      teamNames={teamNames}
-      subRoleNames={subRoleNames}
-      shareBanner
-    />
+    <ClassScope>
+      <MatchView
+        match={match}
+        teams={teams}
+        matchTeams={matchTeams}
+        teamNames={teamNames}
+        subRoleNames={subRoleNames}
+        shareBanner
+      />
+    </ClassScope>
   );
 }

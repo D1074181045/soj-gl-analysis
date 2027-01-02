@@ -182,8 +182,13 @@ export async function getMatchByShareToken(token: string): Promise<MatchDetail |
   await ready();
   const row = await db
     .selectFrom("matches")
-    .selectAll()
-    .where("share_token", "=", token)
+    .innerJoin("users", "users.id", "matches.user_id")
+    .crossJoin("site_settings")
+    .selectAll("matches")
+    .where("matches.share_token", "=", token)
+    .where("users.disabled", "=", 0)
+    .where("site_settings.id", "=", 1)
+    .where("site_settings.maintenance", "=", 0)
     .executeTakeFirst();
   return row ? attachPlayers(row) : null;
 }
@@ -256,7 +261,7 @@ export async function getAllyRoster(userId: number): Promise<RosterEntry[]> {
 }
 
 // 跳脫 LIKE 萬用字元（搭配 ESCAPE '!'），三方言 SQLite／MySQL／PG 行為一致
-function likePattern(raw: string): string {
+export function likePattern(raw: string): string {
   return `%${raw.toLowerCase().replace(/[!%_]/g, "!$&")}%`;
 }
 

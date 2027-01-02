@@ -8,6 +8,7 @@ interface Props {
   action: (prev: ActionState, formData: FormData) => Promise<ActionState>;
   title: string;
   submitLabel: string;
+  hideRegister?: boolean;
   altText: string;
   altHref: string;
   altLinkLabel: string;
@@ -17,6 +18,7 @@ export default function AuthForm({
   action,
   title,
   submitLabel,
+  hideRegister,
   altText,
   altHref,
   altLinkLabel,
@@ -57,12 +59,15 @@ export default function AuthForm({
             {pending ? "處理中…" : submitLabel}
           </button>
         </form>
-        <p className="mt-5 text-sm text-muted">
+        {!hideRegister && <p className="mt-5 text-sm text-muted">
           {altText}{" "}
           <Link href={altHref} className="text-accent hover:underline">
             {altLinkLabel}
           </Link>
-        </p>
+        </p>}
+        {altHref === "/register" && (
+          <Link className="mt-3 block text-sm text-ink2 hover:underline" href="/reset-password">使用重設碼</Link>
+        )}
       </div>
     </div>
   );

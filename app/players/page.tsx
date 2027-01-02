@@ -1,3 +1,4 @@
+import ClassScope from "@/components/ClassScope";
 import { redirect } from "next/navigation";
 import PlayerCompare from "@/components/PlayerCompare";
 import {
@@ -70,11 +71,13 @@ export default async function PlayersPage({
   }
 
   return (
-    <PlayerCompare
-      playerList={playerList}
-      detail={detail}
-      search={search}
-      selected={selected}
-    />
+    <ClassScope>
+      <PlayerCompare
+        playerList={playerList}
+        detail={detail}
+        search={search}
+        selected={selected}
+      />
+    </ClassScope>
   );
 }

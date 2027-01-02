@@ -19,7 +19,7 @@ function Feedback({ state }: { state: ActionState }) {
   return null;
 }
 
-export default function AccountSettings({ info }: { info: AccountInfo }) {
+export default function AccountSettings({ info, canDelete }: { info: AccountInfo; canDelete: boolean }) {
   const [usernameState, usernameAction, usernamePending] = useActionState(
     changeUsernameAction,
     {}
@@ -170,7 +170,7 @@ export default function AccountSettings({ info }: { info: AccountInfo }) {
         </div>
       </section>
 
-      <section className="rounded-xl border border-bad/40 bg-surface p-5">
+      {canDelete && <section className="rounded-xl border border-bad/40 bg-surface p-5">
         <h2 className="mb-1 font-semibold text-bad">刪除帳號</h2>
         <p className="mb-4 text-xs text-ink2">
           此操作會永久刪除你的帳號以及所有場次、玩家數據、分團設定與公開分享連結，無法復原。
@@ -201,7 +201,7 @@ export default function AccountSettings({ info }: { info: AccountInfo }) {
             </button>
           </div>
         </form>
-      </section>
+      </section>}
     </div>
   );
 }

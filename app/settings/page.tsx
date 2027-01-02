@@ -8,5 +8,5 @@ export default async function SettingsPage() {
   if (!user) redirect("/login");
   const info = await getAccountInfo(user.id);
   if (!info) redirect("/login");
-  return <AccountSettings info={info} />;
+  return <AccountSettings info={info} canDelete={user.role === "user"} />;
 }

@@ -4,6 +4,8 @@ import "./globals.css";
 import { getCurrentUser } from "@/lib/auth";
 import Navigation from "@/components/Navigation";
 import { MountainMark } from "@/components/Icon";
+import { getSiteSettings } from "@/lib/db";
+import { isAdmin } from "@/lib/admin-policy";
 import AccountMenu from "@/components/AccountMenu";
 
 export const metadata: Metadata = {
@@ -19,7 +21,8 @@ export const metadata: Metadata = {
 };
 
 export default async function RootLayout({ children }: LayoutProps<"/">) {
-  const user = await getCurrentUser();
+  const [user, settings] = await Promise.all([getCurrentUser(), getSiteSettings()]);
+  const allowRegistration = !!settings.registration && !settings.maintenance;
   return (
     <html lang="zh-Hant" className="h-full antialiased">
       <body className="min-h-full flex flex-col">
@@ -31,23 +34,28 @@ export default async function RootLayout({ children }: LayoutProps<"/">) {
             {user && <Navigation />}
             <div className="ml-auto flex items-center gap-3">
               {user ? (
-                <AccountMenu username={user.username} />
+                <AccountMenu username={user.username} admin={isAdmin(user.role)} />
               ) : (
                 <>
                   <Link href="/login" className="text-sm text-ink2 hover:text-ink">
                     登入
                   </Link>
-                  <Link
+                  {allowRegistration && <Link
                     href="/register"
                     className="rounded-md bg-accent px-3 py-1.5 text-sm text-white hover:opacity-90"
                   >
                     註冊
-                  </Link>
+                  </Link>}
                 </>
               )}
             </div>
           </div>
         </header>
+        {!!settings.maintenance && (
+          <p className="border-b border-grid bg-surface p-3 text-center text-sm text-ink2" role="status">
+            網站維護中，暫停一般使用者登入、註冊與戰報分享。
+          </p>
+        )}
         <main className="site-width flex-1 py-5 sm:py-7">
           {children}
         </main>

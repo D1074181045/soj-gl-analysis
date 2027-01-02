@@ -1,6 +1,6 @@
 "use client";
 
-import ClassLabel from "./ClassLabel";
+import ClassLabel, { useClasses } from "./ClassLabel";
 import { useEffect, useMemo } from "react";
 import type { PlayerStats } from "@/lib/types";
 import { hasSpringData, metricAppliesToClass, totalKillsOf } from "@/lib/types";
@@ -23,8 +23,6 @@ const SHARE_METRICS: { key: keyof PlayerStats; label: string }[] = [
   { key: "healing", label: "治療值" },
   { key: "damageTaken", label: "承受傷害" },
   { key: "resources", label: "資源" },
-  { key: "purify", label: "化羽/清泉" },
-  { key: "burn", label: "焚骨" },
 ];
 
 function numOf(p: PlayerStats, key: keyof PlayerStats): number {
@@ -68,6 +66,7 @@ export default function ClassDetailModal({
   onClose: () => void;
   onSelectPlayer: (p: PlayerStats) => void;
 }) {
+  const classIndex = useClasses();
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => e.key === "Escape" && onClose();
     window.addEventListener("keydown", onKey);
@@ -92,9 +91,7 @@ export default function ClassDetailModal({
   const shares = useMemo(() => {
     const totalOf = (players: PlayerStats[], key: keyof PlayerStats) =>
       players.reduce((s, p) => s + numOf(p, key), 0);
-    return SHARE_METRICS.filter(({ key }) =>
-      metricAppliesToClass(key as string, cls)
-    )
+    return SHARE_METRICS
       .map(({ key, label }) => {
         const value = totalOf(members, key);
         const teamTotal = totalOf(team, key);
@@ -112,7 +109,7 @@ export default function ClassDetailModal({
         };
       })
       .filter((s) => s.teamTotal > 0);
-  }, [killsLabel, members, team, allClasses, cls]);
+  }, [killsLabel, members, team, allClasses]);
 
   const rawKills = members.reduce((s, p) => s + p.kills, 0);
   const springConsumed = members.reduce((s, p) => s + (p.springConsumed ?? 0), 0);
@@ -131,7 +128,7 @@ export default function ClassDetailModal({
         ? players.reduce((s, p) => s + numOf(p, key), 0) / players.length
         : 0;
     return VS_ENEMY_METRICS.filter(({ key }) =>
-      metricAppliesToClass(key as string, cls)
+      metricAppliesToClass(key, cls, classIndex)
     ).map(({ key, label, fmt }) => ({
       key,
       label: key === "kills" && hasSpring ? "平均擊敗/清泉" : label,
@@ -139,14 +136,14 @@ export default function ClassDetailModal({
       a: avgOf(members, key),
       b: avgOf(enemyMembers, key),
     }));
-  }, [hasSpring, members, enemyMembers, cls]);
+  }, [hasSpring, members, enemyMembers, cls, classIndex]);
 
   const ownColor = sideLabel === "我方" ? ALLY_COLOR : ENEMY_COLOR;
   const oppColor = sideLabel === "我方" ? ENEMY_COLOR : ALLY_COLOR;
 
   // 成員表格的職業專屬欄位
-  const showPurify = metricAppliesToClass("purify", cls);
-  const showBurn = metricAppliesToClass("burn", cls);
+  const showPurify = metricAppliesToClass("purify", cls, classIndex);
+  const showBurn = metricAppliesToClass("burn", cls, classIndex);
 
   return (
     <div
